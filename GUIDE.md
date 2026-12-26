@@ -1,4 +1,4 @@
-# XPC Diagnostic 1.3.0-preview
+# XPC Diagnostic 1.3.0
 
 [Изменения и ограничения](CHANGELOG.md)
 

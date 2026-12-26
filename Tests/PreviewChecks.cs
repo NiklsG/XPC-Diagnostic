@@ -49,6 +49,8 @@ static class PreviewChecks
         }
         var previous = new Release("v1.2.3-preview","",1,null);
         var candidate = Fixture("v1.3.0-preview",true);
+        foreach (var channel in new[] {false,true})
+            check(Releases.Select(Fixture("v1.3.0",false),channel,new Release("v1.3.0-preview","",1,null))?.Tag=="v1.3.0","preview to stable, previews enabled: "+channel);
         check(Releases.Select(candidate,false,previous)==previous && Releases.Select(candidate,true,previous)?.Tag=="v1.3.0-preview","1.3 opt-in");
         check(Releases.Select(Fixture("v9.1.0",false),false)?.Notes == "notes","stable available");
         check(Releases.Select(Fixture("v1.2.0",false),false)==null,"no update");

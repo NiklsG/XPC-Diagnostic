@@ -18,7 +18,7 @@ summary{font-weight:bold;cursor:pointer}p,small,dt{color:#94a3b8}dl{display:grid
 dd{margin:0}body{overflow-wrap:anywhere}article{border-left:4px solid #94a3b8}.s1{border-color:#22c55e}.s2{border-color:#f59e0b}.s3{border-color:#ef4444}
 @media print{body,article,details,strong{background:white;color:black}p,small,dt{color:#333}button{display:none}article,dl{break-inside:avoid}}
 </style><body><button onclick="document.querySelectorAll('details').forEach(d=>d.open=true);window.print()">Печать / PDF</button>
-<h2><strong>XPC</strong> Diagnostic · 1.3.0-preview</h2>
+<h2><strong>XPC</strong> Diagnostic · 1.3.0</h2>
 """);
         b.Append($"<p>{r.Time:dd.MM.yyyy HH:mm:ss} · {E(r.Mode)} · {(r.Days == 0 ? "Вся доступная история Windows" : r.Days + " дн.")}</p><h1>{Summary(r)}</h1><p>{r.ReportId} · {r.DurationSeconds:F1} с · Администратор {Val(r.Administrator)}</p>");
         if (r.Order != "") b.Append($"Заказ № {E(r.Order)}");

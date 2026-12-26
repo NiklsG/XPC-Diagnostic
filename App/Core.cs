@@ -53,7 +53,7 @@ record Report(string Order, string Comment, string Mode, int Days, DateTime Time
 }
 static class Core
 {
-    public const string NA = "Нет данных", Version = "1.3.0-preview", Storage = @"root\Microsoft\Windows\Storage";
+    public const string NA = "Нет данных", Version = "1.3.0", Storage = @"root\Microsoft\Windows\Storage";
     public static string Clean(string s)
     {
         foreach (var name in new[] { Environment.UserName, Environment.MachineName }.Where(x => x.Length > 0))
