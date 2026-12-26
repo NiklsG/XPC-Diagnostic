@@ -1,0 +1,6 @@
+Unmodified MPL-2.0 components. Source code is available at:
+librehardwaremonitorlib/0.9.6 https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/3d331e3370efb858411f19511373eff65a218701
+blacksharp.core/1.0.7 https://github.com/Blacktempel/BlackSharp/tree/c70b735c6cec123ee8a046ac4a0bc6c606f52cf0
+diskinfotoolkit/1.1.2 https://github.com/Blacktempel/DiskInfoToolkit/tree/25319eae5781e75bcf141e844ceab2afe94d40ea
+ramspdtoolkit-ndd/1.4.2 https://github.com/Blacktempel/RAMSPDToolkit/tree/3b47b960e0830fef344624ad5e389675d5f0a1ce
+Mono.Posix.NETStandard https://go.microsoft.com/fwlink/?linkid=869050

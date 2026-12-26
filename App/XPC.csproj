@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+<OutputType>WinExe</OutputType>
+<TargetFramework>net10.0-windows</TargetFramework>
+<AllowUnsafeBlocks>true</AllowUnsafeBlocks><UseWPF>true</UseWPF>
+<ImplicitUsings>enable</ImplicitUsings>
+<AssemblyName>XPC Diagnostic</AssemblyName>
+<Version>1.1.3</Version>
+<ApplicationManifest>app.manifest</ApplicationManifest><ApplicationIcon>xpc.ico</ApplicationIcon>
+<RuntimeIdentifier>win-x64</RuntimeIdentifier>
+<SelfContained>true</SelfContained>
+<PublishSingleFile>true</PublishSingleFile>
+<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+<DebugType>embedded</DebugType>
+</PropertyGroup>
+<ItemGroup><PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6"/><PackageReference Include="System.Management" Version="10.0.2"/></ItemGroup>
+<ItemGroup><EmbeddedResource Include="../Licenses/*.txt" Link="Licenses/%(Filename)%(Extension)" /></ItemGroup></Project>
+
+
+
+
+
+
+
+

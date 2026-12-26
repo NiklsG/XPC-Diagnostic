@@ -1,0 +1,67 @@
+using System.IO.Compression;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+static class Export
+{
+    static string E(string s) => System.Net.WebUtility.HtmlEncode(s);
+    public static string Summary(Report r) => $"Замечаний: {r.Checks.Count(x => x.Level >= Status.Внимание)}   •   Недоступно правил: {r.Checks.Count(x => x.Level == Status.Недоступно)}";
+    public static string Brief(Report r) => $"XPC {r.AppVersion} • {r.Time:g} • {r.Mode} • {r.Days} дн.\nЗаказ {r.Order} • {r.Comment}\n{Summary(r)}\n" + string.Join("\n", r.Data.Where(b => b.Title is "Процессор" or "Видеокарта" or "Накопители" or "Память").SelectMany(b => b.Rows.Select(x => b.Title + " • " + (b.Title == "Память" ? x.S("ГиБ") + " ГиБ" : x.S("Модель"))))) + "\n" + string.Join("\n", r.Checks.Where(x => x.Level >= Status.Внимание).Select(x => x.Title + " • " + x.Value + " • " + x.Advice));
+    public static string Html(Report r)
+    {
+        StringBuilder b = new("""
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>XPC Diagnostic</title><style>
+body{background:#090B10;color:white;font:16px/1.55 Segoe UI,sans-serif;max-width:980px;margin:5% auto;padding:16px}
+strong,button{background:linear-gradient(120deg,#3b82f6,#8b5cf6);color:white;padding:8px 14px;border:0;border-radius:10px}
+button{float:right;cursor:pointer}details,article{background:#151823;border:1px solid #252938;border-radius:14px;padding:16px;margin:10px 0}
+summary{font-weight:bold;cursor:pointer}p,small,dt{color:#94a3b8}dl{display:grid;grid-template-columns: minmax(100px,32%) auto;border-top:1px solid #303441;padding-top:10px}
+dd{margin:0}body{overflow-wrap:anywhere}article{border-left:4px solid #94a3b8}.s1{border-color:#22c55e}.s2{border-color:#f59e0b}.s3{border-color:#ef4444}
+@media print{body,article,details,strong{background:white;color:black}p,small,dt{color:#333}button{display:none}article,dl{break-inside:avoid}}
+</style><body><button onclick="document.querySelectorAll('details').forEach(d=>d.open=true);window.print()">Печать / PDF</button>
+<h2><strong>XPC</strong> Diagnostic · 1.1.3</h2>
+""");
+        b.Append($"<p>{r.Time:dd.MM.yyyy HH:mm:ss} · {E(r.Mode)} · {r.Days} дн.</p><h1>{Summary(r)}</h1><p>{r.ReportId} · {r.DurationSeconds:F1} с · Администратор {Val(r.Administrator)}</p>");
+        if (r.Order != "") b.Append($"Заказ № {E(r.Order)}");
+        b.Append($"<p>{E(r.Comment)}</p>Результаты относятся только к периоду наблюдения. Предупреждение требует проверки.");
+        foreach (var g in r.Checks.GroupBy(f => f.Level))
+        {
+            b.Append($"<details {(g.Key >= Status.Внимание ? "open" : "")}><summary>{g.Key} · {g.Count()}</summary>");
+            foreach (var f in g)
+            {
+                b.Append($"<article class=s{(int)f.Level}><small>{E(f.Id)}</small><h3>{E(f.Title)} · {E(f.Value)}</h3>{E(f.Description)}");
+                if (f.Level >= Status.Внимание) b.Append($"<p>Возможные причины · {E(f.Causes)}</p>Специалисту · {E(f.Advice)}");
+                b.Append("</article>");
+            }
+            b.Append("</details>");
+        }
+        b.Append("<h2>Конфигурация и измерения</h2>");
+        foreach (var part in r.Data)
+        {
+            b.Append($"<details><summary>{E(part.Title)} · {part.Rows.Count}</summary>");
+            if (part.Rows.Count == 0) b.Append(E(Empty(part)));
+            foreach (var row in part.Rows)
+            {
+                b.Append("<dl>"); foreach (var pair in row) b.Append($"<dt>{E(pair.Key)}</dt><dd>{E(pair.Value)}</dd>"); b.Append("</dl>");
+            }
+            b.Append("</details>");
+        }
+        return b.Append("</body></html>").ToString();
+    }
+    public static string Empty(Block b) => b.Title == "Блок питания" ? "Модель и мощность недоступны через Windows" : b.Error is "AccessDenied" or "UnauthorizedAccessException" ? "Нет доступа. Можно повторить с правами администратора." : b.Error is "InvalidClass" or "NotSupported" or "InvalidNamespace" ? "Источник недоступен на этом ПК" : b.Error ?? (b.Title is "System" or "Application" or "Устройства" or "BSOD" or "Подкачка" or "Обновления • 30 дней" ? "Нет записей" : NA);
+    public static string Name(Report r) => "XPC_Diagnostic_" + (r.Order.Length > 0 ? Regex.Replace(r.Order, @"[^0-9A-Za-z_-]", "_") + "_" : "") + r.Time.ToString("yyyy-MM-dd_HH-mm-ss");
+    public static void Save(Report r, string folder, bool html, bool json, bool zip)
+    {
+        Directory.CreateDirectory(folder);
+        var name = Path.Combine(folder, Name(r));
+        List<string> files = [];
+        if (html) { File.WriteAllText(name + ".html", Html(r)); files.Add(name + ".html"); }
+        if (json)
+        {
+            File.WriteAllText(name + ".json", JsonSerializer.Serialize(r, new JsonSerializerOptions { WriteIndented = true, Converters = { new JsonStringEnumConverter() } })); files.Add(name + ".json");
+        }
+        if (zip) { using var stream = File.Create(name + ".zip"); using ZipArchive archive = new(stream, ZipArchiveMode.Create); foreach (var file in files) archive.CreateEntryFromFile(file, Path.GetFileName(file)); }
+    }
+}
+
+
+

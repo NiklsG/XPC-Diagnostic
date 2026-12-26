@@ -1,0 +1,94 @@
+global using System.IO;
+global using System.Globalization;
+global using System.Text;
+global using System.Text.RegularExpressions;
+global using static Core;
+using System.Management;
+using Microsoft.Win32;
+
+class Row : Dictionary<string, string>
+{
+    public Row() : base(StringComparer.OrdinalIgnoreCase) { }
+    public string S(string key) => TryGetValue(key, out var v) ? v ?? NA : NA;
+    public double? N(string key) => double.TryParse(S(key), CultureInfo.InvariantCulture, out var n) && double.IsFinite(n) ? n : null;
+    public void Put(string k, double? n) => this[k] = n?.ToString("0.##", CultureInfo.InvariantCulture) ?? NA;
+}
+record Block(string Title, List<Row> Rows, string Error = null)
+{
+    public DateTime CollectedAt { get; init; } = DateTime.Now;
+    public double ElapsedMs { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public Row Provenance { get; set; }
+}
+record Job(string Title, Func<List<Row>> Read);
+record Report(string Order, string Comment, string Mode, int Days, DateTime Time, List<Block> Data, List<Finding> Checks)
+{
+    public string AppVersion => Core.Version;
+    public string SchemaVersion => "1.1.3";
+    public bool DirectPolling { get; init; } = Hardware.Enabled;
+    public Snapshot HardwareDiagnostics { get; init; } = Hardware.State;
+    public Guid ReportId { get; init; } = Guid.NewGuid();
+    public double DurationSeconds { get; init; }
+    public bool Administrator { get; init; } = Analysis.Admin;
+    public List<Row> Incidents => Data.Find(x => x.Title == "Инциденты")?.Rows ?? [];
+    public Row[] FallbackSources => SourcesUsed.Where(r => r.S("Результат") == "Резервный источник").ToArray();
+    public List<Row> SourcesUsed => Data.Find(x => x.Title == Sources.Title)?.Rows ?? [];
+    public Dictionary<string, string> Unavailable { get; init; } = new();
+}
+static class Core
+{
+    public const string NA = "Нет данных", Version = "1.1.3", Storage = @"root\Microsoft\Windows\Storage";
+    public static string Clean(string s)
+    {
+        foreach (var name in new[] { Environment.UserName, Environment.MachineName }.Where(x => x.Length > 0))
+            s = Regex.Replace(s, @"(?<![\p{L}\d])" + Regex.Escape(name) + @"(?![\p{L}\d])", "[скрыто]", RegexOptions.IgnoreCase);
+        return Regex.Replace(s, @"(?i)(?:[a-z]:\\|\\\\|https?://|%userprofile%)[^\r\n]*|[\w.+-]+@[\w.-]+|(?:\d{1,3}\.){3}\d{1,3}|(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|(?:[a-f0-9]{0,4}:){3,}[a-f0-9:]*|[a-f0-9]*::[a-f0-9]+|(?:[A-Z0-9]{5}-){4}[A-Z0-9]{5}|(?:password|пароль|token|bearer)\s*[:= ]\s*\S+", "[скрыто]");
+    }
+    public static string Val(object o) => o switch
+    {
+        null => NA,
+        bool b => b ? "Да" : "Нет",
+        Array a => string.Join(", ", a.Cast<object>().Select(Val)),
+        string s when Regex.IsMatch(s, @"^\d{14}\.\d{6}[+-]\d{3}$") => ManagementDateTimeConverter.ToDateTime(s).ToString("yyyy-MM-dd HH:mm:ss"),
+        string s => string.IsNullOrWhiteSpace(s) ? NA : Clean(s.Trim()),
+        _ => Convert.ToString(o, CultureInfo.InvariantCulture)
+    };
+    public static List<Row> Q(string cls, string fields, string ns = @"root\cimv2", string where = "")
+    {
+        if (Sources.Current.Value is { } trace) trace.Name = ns + @"\" + cls;
+        var map = fields.Split('|').Select(x => x.Split('=')).ToArray();
+        using var search = new ManagementObjectSearcher(ns, "SELECT " + string.Join(",", map.Select(x => x[0])) + " FROM " + cls + (where == "" ? "" : " WHERE " + where), new System.Management.EnumerationOptions { Timeout = TimeSpan.FromSeconds(6), Rewindable = false });
+        using var results = search.Get();
+        var list = new List<Row>();
+        foreach (ManagementObject obj in results) using (obj)
+        {
+            Row r = new();
+            foreach (var f in map)
+            {
+                try
+                {
+                    var v = obj[f[0]];
+                    r[f[^1]] = cls.StartsWith("WmiMonitor") && v is ushort[] bytes ? Val(new string(bytes.Where(x => x > 0).Select(x => (char)x).ToArray())) :
+                     f[0] is "DriverVersion" or "Version" or "SMBIOSBIOSVersion" or "SpecVersion" ? v?.ToString() ?? NA : Val(v);
+                }
+                catch { r[f[^1]] = NA; }
+            }
+            list.Add(r);
+        }
+        return list;
+    }
+    public static string Reg(string key, string name) { try { return Val(Registry.GetValue("HKEY_" + key, name, null)); } catch { return NA; } }
+    public static async Task<Block> Run(Job j, int seconds = 12)
+    {
+        return await Sources.Collect(j, seconds, Sources.Alternatives(j.Title));
+    }
+    public static double? MaxN(this IEnumerable<Row> rows, string k) => rows.Select(r => r.N(k)).Max();
+    public static void Scale(this Row r, string key, string title, double divisor)
+    {
+        r.Put(title, r.N(key) / divisor); r.Remove(key);
+    }
+}
+
+
+
+
+

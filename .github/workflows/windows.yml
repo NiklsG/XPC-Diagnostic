@@ -1,0 +1,57 @@
+name: Windows x64
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build portable Windows x64
+        shell: pwsh
+        run: |
+          dotnet build XPC.slnx -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet publish App/XPC.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o portable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = Get-Item 'portable/XPC Diagnostic.exe'
+          $version = $exe.VersionInfo.FileMajorPart, $exe.VersionInfo.FileMinorPart, $exe.VersionInfo.FileBuildPart -join '.'
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and ($env:GITHUB_REF_NAME -cnotmatch '^v\d+\.\d+\.\d+$' -or $env:GITHUB_REF_NAME -cne "v$version")) { throw "Version mismatch $version" }
+          $name = 'XPC-Diagnostic-win-x64.exe'
+          Copy-Item $exe.FullName $name
+          "$((Get-FileHash $name).Hash)  $name" | Set-Content "$name.sha256" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: XPC-Diagnostic-win-x64.exe*
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release create $env:GITHUB_REF_NAME XPC-Diagnostic-win-x64.exe XPC-Diagnostic-win-x64.exe.sha256 --repo $env:GITHUB_REPOSITORY --verify-tag --title "XPC Diagnostic $env:GITHUB_REF_NAME" --notes "Windows 10 и 11 x64. Скачайте XPC-Diagnostic-win-x64.exe и запустите без установки. Контрольная сумма находится в файле .sha256."

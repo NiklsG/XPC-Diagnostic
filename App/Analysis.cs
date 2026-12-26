@@ -1,0 +1,218 @@
+using System.Xml.Linq;
+using System.Security.Principal;
+static class Analysis
+{
+    public static bool Admin => new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+    public static bool Problem(Row r) => r.N("Код") > 0 && (r.S("Устройство") != NA || r.S("Hardware ID") != NA);
+    public static Row Parse(string xml, string log, string provider, int id, string title, DateTime? time, byte? level)
+    {
+        var doc = XDocument.Parse(xml);
+        var fields = doc.Descendants().Where(x => x.Name.LocalName == "Data").ToArray();
+        string Field(string key, int index = -1) => fields.FirstOrDefault(x => string.Equals(x.Attribute("Name")?.Value, key, StringComparison.OrdinalIgnoreCase))?.Value ?? (index >= 0 ? fields.ElementAtOrDefault(index)?.Value : null) ?? "";
+        string FileOnly(string s)
+        {
+            var f = s.Split('\\', '/').Last().Trim();
+            return Regex.IsMatch(f, @"^[\p{L}\d _().+-]{1,120}\.(exe|dll|sys|ocx|ax|com)$", RegexOptions.IgnoreCase) ? Clean(f) : NA;
+        }
+        string Hex(string x) => Regex.IsMatch(x, @"^(0x)?[a-fA-F0-9]{1,16}$") ? x : NA;
+        var r = new Row
+        {
+            ["Журнал"] = log,
+            ["Источник"] = provider,
+            ["Код"] = id.ToString(),
+            ["Описание"] = title,
+            ["Дата"] = time?.ToString("yyyy-MM-dd HH:mm:ss") ?? NA,
+            ["Количество"] = "1",
+            ["Статус"] = level switch { 1 => "Критично", 2 => "Ошибка", 3 => "Внимание", _ => "Сведения" },
+            ["Категория"] = title switch { "Видеодрайвер" => "Драйверы", "Дисковая подсистема" => "Накопители", "BSOD" => "Синие экраны", "Некорректное выключение" => "Выключения", "Зависание" => "Зависания", _ => log == "Application" ? "Приложения" : "Оборудование" }
+        };
+        if (log == "Application")
+        {
+            bool wer = provider == "Windows Error Reporting", hang = id == 1002;
+            bool crash = !wer || Field("EventName").StartsWith("APPCRASH", StringComparison.OrdinalIgnoreCase);
+            var exe = FileOnly(wer ? Field("P1") : Field("AppName", 0));
+            r["Файл"] = exe; r["Приложение"] = exe == NA ? NA : Path.GetFileNameWithoutExtension(exe);
+            var version = wer ? Field("P2") : Field("AppVersion", 1);
+            r["Версия"] = Regex.IsMatch(version, @"^\d+(\.\d+){1,4}$") ? version : NA;
+            r["Модуль"] = hang || !crash ? NA : FileOnly(wer ? Field("P4") : Field("ModuleName", 3));
+            r["Исключение"] = hang || !crash ? NA : Hex(wer ? Field("P7") : Field("ExceptionCode", 6));
+            if (id == 1000 && Regex.IsMatch(exe, @"^(cs2|dota2|GTA5|Cyberpunk2077|FortniteClient-Win64-Shipping|VALORANT-Win64-Shipping|r5apex|eldenring)\.exe$", RegexOptions.IgnoreCase)) r["Описание"] = "Сбой игры";
+        }
+        if (title == "Дисковая подсистема")
+        {
+            var m = Regex.Match(string.Join(" ", fields.Select(x => x.Value)), @"(?i)\\Device\\Harddisk(\d+)(?:\\DR\d+|\b)|\\Device\\HarddiskVolume\d+|(?<!\w)[A-Z]:(?=\\|\s|$)");
+            r["Устройство события"] = m.Success ? m.Value : NA;
+            if (m.Groups[1].Success) r["Номер диска в событии"] = m.Groups[1].Value;
+            r["Привязка"] = "Номер или буква могли измениться после отключения. Сверьте с журналом.";
+        }
+        if (id == 6008)
+        {
+            var stamp = Regex.Replace(Field("param2", 1) + " " + Field("param1", 0), @"\p{Cf}", "");
+            if (DateTime.TryParse(stamp, out var off) && off <= time) r["Отключение"] = off.ToString("yyyy-MM-dd HH:mm:ss");
+        }
+        if (id == 41 && uint.TryParse(Field("BugcheckCode"), out var code) && code != 0)
+        {
+            r["BugCheck"] = "0x" + code.ToString("X8");
+            for (int i = 1; i <= 4; i++) r["Параметр " + i] = Hex(Field("BugcheckParameter" + i));
+        }
+        if (title == "BSOD")
+        {
+            var matches = Regex.Matches(Field("param1", 0), @"0x[0-9a-fA-F]{1,16}");
+            if (matches.Count >= 5) for (int i = 0; i < 5; i++) r[i == 0 ? "BugCheck" : "Параметр " + i] = "0x" + matches[i].Value[2..].ToUpperInvariant().PadLeft(i == 0 ? 8 : 1, '0');
+        }
+        if (r.ContainsKey("BugCheck")) Decode(r);
+        return r;
+    }
+    static ulong Num(string s) => ulong.TryParse(s.Replace("0x", ""), NumberStyles.HexNumber, null, out var n) ? n : ulong.MaxValue;
+    public static void Decode(Row r)
+    {
+        var code = Num(r.S("BugCheck")); var p = Num(r.S("Параметр 1"));
+        r["Название"] = History.Codes.GetValueOrDefault((uint)code, NA);
+        r["Расшифровка"] = (code, p) switch
+        {
+            (26, 0x403) => "Нарушена согласованность таблицы страниц и номеров физических страниц PFN.",
+            (26, 0x404) => "При удалении системной страницы обнаружено несоответствие PFN и указателя PTE.",
+            (26, 0x31) => "Повреждены таблица перемещения образа или поток кода.",
+            (26, _) => "Критическая ошибка управления памятью.",
+            (0x116, _) => "Не удалось восстановить графическую подсистему.",
+            (0x124, _) => "Неисправимая ошибка WHEA.",
+            _ => r.S("Название")
+        };
+        r["Возможные причины"] = code == 0x116 ? "Видеодрайвер или нестабильность GPU" : "Драйверы, повреждение данных или нестабильность оборудования";
+        r["Проверить"] = code == 26 ? "Проверить память на штатных настройках и разобрать дамп в WinDbg. Код сам по себе не доказывает дефект RAM." : "Сверить события и стек дампа в WinDbg";
+    }
+    static DateTime Date(Row r) => DateTime.TryParse(r.S("Дата"), out var d) ? d : DateTime.MinValue;
+    public static List<Row> Correlate(List<Row> events)
+    {
+        List<Row> result = [];
+        var boots = events.Where(x => x.S("Описание") == "Загрузка системы").Select(Date).Order().ToArray();
+        DateTime Boot(Row x) => boots.LastOrDefault(t => t <= Date(x));
+        bool Near(Row x, Row y)
+        {
+            if (Date(x) == DateTime.MinValue || Date(y) == DateTime.MinValue || Boot(x) != Boot(y)) return false;
+            var delta = Math.Abs((Date(x) - Date(y)).TotalSeconds);
+            var boot = Boot(x);
+            if (DateTime.TryParse(y.S("Отключение"), out var off) && boot != DateTime.MinValue && (off > boot.AddSeconds(5) || off < boots.LastOrDefault(t => t < boot))) return false;
+            return delta <= (boot != DateTime.MinValue && (Date(x) - boot).TotalMinutes <= 5 ? 90 : 15);
+        }
+        var candidates = events.Where(r => r.S("Код") is "41" or "6008" || r.S("Описание") == "BSOD").OrderBy(x => x.S("Код") == "6008").ThenBy(Date).ToList();
+        bool Match(Row a, Row b) => a != b && Boot(a) == Boot(b) && Date(a) != DateTime.MinValue && Math.Abs((Date(a) - Date(b)).TotalSeconds) <= 120 &&
+          (a.S("Код") == "41" && b.S("Описание") == "BSOD" || b.S("Код") == "41" && a.S("Описание") == "BSOD") &&
+          new[] { "BugCheck", "Параметр 1", "Параметр 2", "Параметр 3", "Параметр 4" }.All(k => a.S(k) != NA && b.S(k) != NA && Num(a.S(k)) == Num(b.S(k)));
+        var checks = candidates.Where(x => x.ContainsKey("BugCheck")).ToList();
+        foreach (var a in candidates)
+        {
+            if (a.ContainsKey("Инцидент")) continue;
+            var group = new List<Row> { a };
+            var peers = a.ContainsKey("BugCheck") ? checks.Where(b => Match(a, b)).Take(2).ToList() : [];
+            if (peers.Count == 1 && checks.Count(b => Match(b, peers[0])) == 1)
+            {
+                group.Add(peers[0]);
+            }
+            var power = group.FirstOrDefault(x => x.S("Код") == "41");
+            if (power != null)
+            {
+                var close = candidates.Where(x => x.S("Код") == "6008" && Near(power, x)).ToList();
+                if (close.Count == 1 && !close[0].ContainsKey("Инцидент") && candidates.Count(x => x.S("Код") == "41" && Near(x, close[0])) == 1) group.Add(close[0]);
+            }
+            string key = "E" + (result.Count + 1);
+            foreach (var row in group) row["Инцидент"] = key;
+            result.Add(new() { ["Инцидент"] = key, ["Дата"] = a.S("Дата"), ["Загрузка"] = Boot(a) == DateTime.MinValue ? NA : Boot(a).ToString("s"), ["Отключение"] = group.FirstOrDefault(x => x.ContainsKey("Отключение"))?.S("Отключение") ?? NA, ["Связь"] = group.Count == 1 ? "Отдельное событие" : group.Any(x => x.S("Код") == "6008") ? "Вероятная по времени" : "Код и параметры совпадают", ["События"] = string.Join(" + ", group.Select(r => r.S("Источник") + " " + r.S("Код"))), ["BugCheck"] = a.S("BugCheck") });
+        }
+        return result.OrderBy(Date).ToList();
+    }
+    public static void Prepare(List<Block> data, Dictionary<string, string> map)
+    {
+        List<Row> Get(string k) => data.Find(x => x.Title == k)?.Rows ?? [];
+        Get("Устройства").RemoveAll(r => !Problem(r));
+        var sys = Get("System"); var incidents = Correlate(sys);
+        data.Add(new("Инциденты", incidents));
+        sys.RemoveAll(x => x.S("Описание") == "Загрузка системы");
+        var dumpBlock = data.Find(x => x.Title == "BSOD");
+        var files = dumpBlock?.Rows.ToArray() ?? [];
+        if (dumpBlock?.Error != null) data.Add(new("Доступ к дампам", [], dumpBlock.Error));
+        var confirmed = new List<Row>();
+        foreach (var g in sys.Where(x => x.ContainsKey("BugCheck") || x.S("Описание") == "BSOD").GroupBy(x => x.S("Инцидент")))
+        {
+            var item = new Row(); foreach (var pair in g.OrderByDescending(x => x.ContainsKey("BugCheck")).First()) item[pair.Key] = pair.Value;
+            item["Дамп"] = "Не подтверждён"; item["Связанные события"] = incidents.Find(i => i.S("Инцидент") == g.Key)?.S("События") ?? NA;
+            confirmed.Add(item);
+        }
+        foreach (var d in files)
+        {
+            d["Дата"] = d.S("Изменён");
+            bool readable = Num(d.S("BugCheck")) is > 0 and <= uint.MaxValue;
+            var near = confirmed.Where(x => Date(x) != DateTime.MinValue && Math.Abs((Date(x) - Date(d)).TotalMinutes) <= 10).ToArray();
+            var matches = near.Where(x => !readable || new[] { "BugCheck", "Параметр 1", "Параметр 2", "Параметр 3", "Параметр 4" }.All(k => x.S(k) == NA || d.S(k) == NA || Num(x.S(k)) == Num(d.S(k)))).ToArray();
+            if (matches.Length == 1)
+            {
+                var x = matches[0];
+                bool exact = readable && new[] { "BugCheck", "Параметр 1", "Параметр 2", "Параметр 3", "Параметр 4" }.All(k => x.S(k) != NA && d.S(k) != NA && Num(x.S(k)) == Num(d.S(k)));
+                x["Уверенность"] = exact ? "Высокая • код и параметры" : "Вероятная • время файла";
+                x["Дамп"] = readable ? "Заголовок прочитан" : "Файл есть, заголовок недоступен";
+                foreach (var pair in d) if (pair.Key != "Дата" && pair.Value != NA && x.S(pair.Key) == NA) x[pair.Key] = pair.Value;
+            }
+            else if (readable && matches.Length == 0) { d["Дамп"] = "Заголовок прочитан"; confirmed.Add(d); }
+            else data.Add(new("Непривязанный дамп", [d]));
+        }
+        if (dumpBlock != null) data[data.IndexOf(dumpBlock)] = dumpBlock with { Rows = confirmed, Error = confirmed.Count == 0 ? dumpBlock.Error : null };
+        else if (confirmed.Count > 0) data.Add(new("BSOD", confirmed));
+        var tpm = data.Find(x => x.Title == "TPM");
+        if (tpm != null && tpm.Rows.Count == 0) tpm.Rows.Add(new() { ["Статус"] = TpmStatus(tpm.Error) });
+        var disks = Get("Накопители");
+        var groups = sys.Concat(Get("Application")).GroupBy(x => string.Join("|", new[] { "Источник", "Код", "Файл", "Версия", "Модуль", "Исключение", "Устройство события", "BugCheck", "Статус" }.Select(x.S)));
+        foreach (var g in groups) foreach (var row in g) row.Put("Повторений за период", g.Count());
+
+        foreach (var src in Get("Ресурс дисков").Concat(Get("NVMe SMART")))
+        {
+            if (src.N("Диск") == null) { if (src.Count > 0) disks.Add(src); continue; }
+            var d = disks.Find(x => x.S("Диск") == src.S("Диск"));
+            if (d == null) { d = new(); disks.Add(d); }
+            foreach (var p in src) if (p.Value != NA) d[p.Key] = p.Value;
+        }
+        foreach (var d in disks)
+        {
+            var volumes = Get("Тома").Where(x => map.GetValueOrDefault(x.S("Том")) == d.S("Диск")).ToList();
+            if (volumes.Count > 0)
+            {
+                d["Тома"] = string.Join(", ", volumes.Select(v => v.S("Том")));
+                d.Put("Свободно на томах ГиБ", volumes.Sum(x => x.N("Свободно ГиБ")));
+                d.Put("Занято на томах ГиБ", volumes.Sum(x => x.N("ГиБ") - x.N("Свободно ГиБ")));
+            }
+            var related = sys.Where(x => x.S("Категория") == "Накопители" && (d.N("Диск") != null && x.S("Номер диска в событии") == d.S("Диск") || volumes.Any(v => v.S("Том") == x.S("Устройство события"))));
+            d["Совпадения по номеру или букве (требуют проверки)"] = related.Any() ? string.Join(", ", related.Select(x => x.S("Код") + " " + x.S("Дата"))) : "Нет совпадений";
+            d["Остаточный ресурс"] = "Не гарантируется по проценту износа";
+        }
+        data.RemoveAll(x => x.Title is "Ресурс дисков" or "NVMe SMART");
+        if (disks.Any(d => d.N("Критические флаги") != null) && Get("SMART").Count == 0) data.RemoveAll(x => x.Title == "SMART");
+        foreach (var cpu in Get("Процессор"))
+        {
+            bool intel = Regex.IsMatch(cpu.S("Модель"), @"\b14600KF\b", RegexOptions.IgnoreCase);
+            cpu["База P-ядер МГц"] = intel ? "3500" : NA; cpu["Turbo МГц (Intel ARK)"] = intel ? "5300" : NA;
+            cpu.Put("Пик ядер за замер МГц", Get("Датчики").MaxN("CPU МГц"));
+        }
+        foreach (var r in data.SelectMany(b => b.Rows)) Translate(r);
+    }
+    internal static string TpmStatus(string error) => error == null ? "TPM не обнаружен поставщиком Windows" : Regex.IsMatch(error, "AccessDenied|доступ|80041003|80070005", RegexOptions.IgnoreCase) ? "Нет доступа к TPM" : "Состояние TPM неизвестно • " + error;
+    public static void Translate(Row r)
+    {
+        foreach (var (key, v) in r.ToArray())
+        {
+            string label = key switch
+            {
+                "Связь IPv4" or "Связь IPv6" => v switch { "0" => "Отключено", "1" => "Нет трафика", "2" => "Локальная подсеть", "3" => "Локальная сеть", "4" => "Интернет", _ => NA },
+                "Службы (2 целостность памяти)" => v == NA ? NA : v.Split(", ").Contains("2") ? "Целостность памяти включена" : "Целостность памяти не запущена",
+                "Secure Boot" or "Игровой режим" => v switch { "1" => "Включено", "0" => "Выключено", _ => NA },
+                "Статус (1 активирована)" => v switch { "1" => "Активировано", NA => NA, _ => "Не активировано" },
+                "VBS (2 работает)" => v switch { "2" => "Включено", "1" => "Включено, не запущено", "0" => "Выключено", _ => NA },
+                "Связь (1 подключено)" => v switch { "1" => "Подключено", "2" => "Отключено", _ => NA },
+                "Состояние (2 подключено)" => v switch { "2" => "Подключено", "0" or "7" => "Отключено", "5" => "Аппаратное отключение", _ => NA },
+                "Категория (0 общедоступная, 1 частная, 2 домен)" => v switch { "0" => "Общедоступная", "1" => "Частная", "2" => "Домен", _ => NA },
+                "Среда (9 Wi-Fi, 14 Ethernet)" => v switch { "9" or "1" => "Wi-Fi", "14" => "Ethernet", _ => NA },
+                "Выход (5 HDMI, 10 DP, 11 eDP)" => v switch { "5" => "HDMI", "10" => "DisplayPort", "11" => "eDP", _ => NA },
+                _ => null
+            };
+            if (label != null) { r.Remove(key); r[key.Split(" (")[0]] = label; r["RAW " + key] = v; }
+        }
+    }
+}
