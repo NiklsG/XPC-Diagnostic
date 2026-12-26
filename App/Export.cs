@@ -5,7 +5,7 @@ static class Export
 {
     static string E(string s) => System.Net.WebUtility.HtmlEncode(s);
     public static string Summary(Report r) => $"Замечаний: {r.Checks.Count(x => x.Level >= Status.Внимание)}   •   Недоступно правил: {r.Checks.Count(x => x.Level == Status.Недоступно)}";
-    public static string Brief(Report r) => $"XPC {r.AppVersion} • {r.Time:g} • {r.Mode} • {r.Days} дн.\nЗаказ {r.Order} • {r.Comment}\n{Summary(r)}\n" + string.Join("\n", r.Data.Where(b => b.Title is "Процессор" or "Видеокарта" or "Накопители" or "Память").SelectMany(b => b.Rows.Select(x => b.Title + " • " + (b.Title == "Память" ? x.S("ГиБ") + " ГиБ" : x.S("Модель"))))) + "\n" + string.Join("\n", r.Checks.Where(x => x.Level >= Status.Внимание).Select(x => x.Title + " • " + x.Value + " • " + x.Advice));
+    public static string Brief(Report r) => $"XPC {r.AppVersion} • {r.Time:g} • {r.Mode} • {(r.Days == 0 ? "Вся доступная история Windows" : r.Days + " дн.")}\nЗаказ {r.Order} • {r.Comment}\n{Summary(r)}\n" + string.Join("\n", r.Data.Where(b => b.Title is "Процессор" or "Видеокарта" or "Накопители" or "Память").SelectMany(b => b.Rows.Select(x => b.Title + " • " + (b.Title == "Память" ? x.S("ГиБ") + " ГиБ" : x.S("Модель"))))) + "\n" + string.Join("\n", r.Checks.Where(x => x.Level >= Status.Внимание).Select(x => x.Title + " • " + x.Value + " • " + x.Advice));
     public static string Html(Report r)
     {
         StringBuilder b = new("""
@@ -18,14 +18,14 @@ summary{font-weight:bold;cursor:pointer}p,small,dt{color:#94a3b8}dl{display:grid
 dd{margin:0}body{overflow-wrap:anywhere}article{border-left:4px solid #94a3b8}.s1{border-color:#22c55e}.s2{border-color:#f59e0b}.s3{border-color:#ef4444}
 @media print{body,article,details,strong{background:white;color:black}p,small,dt{color:#333}button{display:none}article,dl{break-inside:avoid}}
 </style><body><button onclick="document.querySelectorAll('details').forEach(d=>d.open=true);window.print()">Печать / PDF</button>
-<h2><strong>XPC</strong> Diagnostic · 1.2.0</h2>
+<h2><strong>XPC</strong> Diagnostic · 1.3.0-preview</h2>
 """);
-        b.Append($"<p>{r.Time:dd.MM.yyyy HH:mm:ss} · {E(r.Mode)} · {r.Days} дн.</p><h1>{Summary(r)}</h1><p>{r.ReportId} · {r.DurationSeconds:F1} с · Администратор {Val(r.Administrator)}</p>");
+        b.Append($"<p>{r.Time:dd.MM.yyyy HH:mm:ss} · {E(r.Mode)} · {(r.Days == 0 ? "Вся доступная история Windows" : r.Days + " дн.")}</p><h1>{Summary(r)}</h1><p>{r.ReportId} · {r.DurationSeconds:F1} с · Администратор {Val(r.Administrator)}</p>");
         if (r.Order != "") b.Append($"Заказ № {E(r.Order)}");
         b.Append($"<p>{E(r.Comment)}</p>Результаты относятся только к периоду наблюдения. Предупреждение требует проверки.");
         foreach (var g in r.Checks.GroupBy(f => f.Level))
         {
-            b.Append($"<details {(g.Key >= Status.Внимание ? "open" : "")}><summary>{g.Key} · {g.Count()}</summary>");
+            b.Append($"<details {(g.Key >= Status.Внимание ? "open" : "")}><summary>{g.First().State} · {g.Count()}</summary>");
             foreach (var f in g)
             {
                 b.Append($"<article class=s{(int)f.Level}><small>{E(f.Id)}</small><h3>{E(f.Title)} · {E(f.Value)}</h3>{E(f.Description)}");
@@ -35,9 +35,12 @@ dd{margin:0}body{overflow-wrap:anywhere}article{border-left:4px solid #94a3b8}.s
             b.Append("</details>");
         }
         b.Append("<h2>Конфигурация и измерения</h2>");
-        foreach (var part in r.Data)
+        b.Append($"<p>{E(r.ReportMode)} • датчиков {r.HardwareDiagnostics.SensorCount}, доступны {r.HardwareDiagnostics.AvailableCount}, достоверны {r.HardwareDiagnostics.ReliableCount}, сомнительны {r.HardwareDiagnostics.SuspiciousCount}, недоступны {r.HardwareDiagnostics.MissingCount}</p>");
+        if (r.ReportMode == "Расширенный") b.Append("<details><summary>Исходные показания</summary><pre>" + E(r.HardwareDiagnostics.Text()) + "</pre></details>");
+        foreach (var part in r.Data.OrderByDescending(x => x.Title == Insights.Advice))
         {
             b.Append($"<details><summary>{E(part.Title)} · {part.Rows.Count}</summary>");
+            if (r.ReportMode == "Расширенный") b.Append($"<small>{E(part.Source)} • {part.CollectedAt:s} • {E(part.QualityStatus)}</small>");
             if (part.Rows.Count == 0) b.Append(E(Empty(part)));
             foreach (var row in part.Rows)
             {
@@ -49,18 +52,49 @@ dd{margin:0}body{overflow-wrap:anywhere}article{border-left:4px solid #94a3b8}.s
     }
     public static string Empty(Block b) => b.Title == "Блок питания" ? "Модель и мощность недоступны через Windows" : b.Error is "AccessDenied" or "UnauthorizedAccessException" ? "Нет доступа. Можно повторить с правами администратора." : b.Error is "InvalidClass" or "NotSupported" or "InvalidNamespace" ? "Источник недоступен на этом ПК" : b.Error ?? (b.Title is "System" or "Application" or "Устройства" or "BSOD" or "Подкачка" or "Обновления • 30 дней" ? "Нет записей" : NA);
     public static string Name(Report r) => "XPC_Diagnostic_" + (r.Order.Length > 0 ? Regex.Replace(r.Order, @"[^0-9A-Za-z_-]", "_") + "_" : "") + r.Time.ToString("yyyy-MM-dd_HH-mm-ss");
-    public static void Save(Report r, string folder, bool html, bool json, bool zip)
+    public static Report ForExport(Report r, bool extended)
     {
+        if (extended) return r;
+        List<Block> blocks = [];
+        foreach (var b in r.Data)
+        {
+            if (b.Title is Applications.Details or "Реестр устройств" or "Страницы памяти") continue;
+            if (b.Title == "Датчики")
+            {
+                var rows = new List<Row>();
+                foreach (var frame in b.Rows)
+                {
+                    Row row = new();
+                    foreach (var p in frame)
+                    {
+                        string key = p.Key.Replace("Источник • ", "").Replace("Замер • ", "");
+                        if (key.StartsWith("RPM • ") || key.StartsWith("Ядро • ") || key.StartsWith("Плата • ") || key.StartsWith("CPU Core #")) continue;
+                        row[p.Key] = p.Value;
+                    }
+                    rows.Add(row);
+                }
+                blocks.Add(b with { Rows = rows }); continue;
+            }
+            if (b.Title == "Драйверы" && !r.Data.Any(x=>x.Title==Configurations.Current)) { blocks.Add(b with { Rows = b.Rows.Where(x => x.S("Класс") is "DISPLAY" or "Display" or "Net" or "NET" or "MEDIA" or "Bluetooth").ToList() }); continue; }
+            blocks.Add(b);
+        }
+        var snap = r.HardwareDiagnostics;
+        return r with { ReportMode = "Стандартный", Data = blocks, HardwareDiagnostics = snap with { Sensors = snap.Sensors.Select(c => c with { RawValue = null }).ToArray() } };
+    }
+    public static void Save(Report r, string folder, bool html, bool json, bool zip, bool extended = false)
+    {
+        r = ForExport(r, extended);
         Directory.CreateDirectory(folder);
         var name = Path.Combine(folder, Name(r));
         List<string> files = [];
         if (html) { File.WriteAllText(name + ".html", Html(r)); files.Add(name + ".html"); }
         if (json)
         {
-            File.WriteAllText(name + ".json", JsonSerializer.Serialize(r, new JsonSerializerOptions { WriteIndented = true, Converters = { new JsonStringEnumConverter() } })); files.Add(name + ".json");
+            File.WriteAllText(name + ".json", Serialize(r)); files.Add(name + ".json");
         }
         if (zip) { using var stream = File.Create(name + ".zip"); using ZipArchive archive = new(stream, ZipArchiveMode.Create); foreach (var file in files) archive.CreateEntryFromFile(file, Path.GetFileName(file)); }
     }
+    public static string Serialize(Report r) => JsonSerializer.Serialize(r, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, WriteIndented = false, Converters = { new JsonStringEnumConverter() } });
 }
 
 

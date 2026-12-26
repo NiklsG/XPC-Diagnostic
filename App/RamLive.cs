@@ -19,6 +19,7 @@ static class RamLive
     {
         if (GetPerformanceInfo(out var p, (uint)Marshal.SizeOf<Perf>()) && p.Page > 0)
         {
+            row.Put("Кэш ГиБ", p.Cache * (double)p.Page / 1073741824);
             row.Put("Выделено ГиБ", p.Commit * (double)p.Page / 1073741824);
             row.Put("Лимит ГиБ", p.Limit * (double)p.Page / 1073741824);
             row.Put("Резерв commit МиБ", ((double)p.Limit - p.Commit) * p.Page / 1048576);
@@ -55,13 +56,17 @@ static class RamLive
             double n = v.ReadDouble(pos + 284);
             if (!double.IsFinite(n)) continue;
             if (group.Contains("Memory Timings") && Regex.Match(label, @"\((t[A-Z][A-Za-z0-9_]{1,14})\)") is { Success: true } match) label = match.Groups[1].Value;
+            if (label is "DRAM" or "DRAM Voltage" or "DRAM VDD" && unit == "V" && n is >= 0.6 and <= 2.2 && !Regex.IsMatch(group, "(?i)Nuvoton|ITE IT|Super I/O"))
+            {
+                tmp.Put("DRAM В", n); tmp["Источник • DRAM В"] = "HWiNFO"; tmp["Замер • DRAM В"] = DateTimeOffset.FromUnixTimeSeconds(stamp).ToLocalTime().ToString("O");
+            }
             string key = label switch
             {
                 "Memory Clock" or "Memory Clock (MCLK)" or "MCLK" when unit == "MHz" => "MCLK МГц",
                 "Memory Controller Clock" when unit == "MHz" => "Контроллер МГц",
                 "Memory Controller Clock (UCLK)" or "UCLK" when unit == "MHz" => "UCLK МГц",
                 "Infinity Fabric Clock (FCLK)" or "FCLK" when unit == "MHz" => "FCLK МГц",
-                "DRAM" or "DRAM Voltage" or "DRAM VDD" when unit == "V" => "DRAM В",
+                "DRAM" or "DRAM Voltage" or "DRAM VDD" or "DIMM VDD" or "VDD (SWA)" when unit == "V" && n is >= 0.6 and <= 2.2 && Regex.IsMatch(group, "(?i)DIMM|DDR|SPD|memory|PMIC|DRAM") => "DRAM В",
                 "CPU VDDIO / MC" or "VDDIO" when unit == "V" => "VDDIO В",
                 "CPU SoC Voltage (SVI2 TFN)" or "CPU VDDCR_SOC Voltage (SVI3 TFN)" when unit == "V" => "SoC В",
                 "VCCSA" or "VCCIO" or "VDDQ TX" when unit == "V" => label + " В",
@@ -70,6 +75,7 @@ static class RamLive
                 _ when group.Contains("Memory Timings") && unit is "" or "T" or "clocks" && Regex.IsMatch(label, @"^t[A-Z][A-Za-z0-9_]{1,14}$") => label + " тактов",
                 _ => null
             };
+            if (key == "DRAM В" && Regex.IsMatch(group, "(?i)DIMM|PMIC|SPD")) key = $"DIMM (HWiNFO {id}) VDD В";
             if (key == null) continue;
             if (key.EndsWith(" В") ? n <= 0 || n > 3 : key.EndsWith("°C") ? n < -50 || n > 150 : key.EndsWith("ошибок") ? n < 0 : n <= 0 || n > 1e7) { tmp["Статус • " + key] = "Недостоверное значение"; continue; }
             tmp.Put(key, n); tmp["Источник • " + key] = "HWiNFO"; tmp["Замер • " + key] = DateTimeOffset.FromUnixTimeSeconds(stamp).ToLocalTime().ToString("O");

@@ -1,22 +1,32 @@
 using System.Runtime.InteropServices;
 using LibreHardwareMonitor.Hardware;
-record Channel(string HardwareType, string SensorType, string SensorIdentifier, string Name, double? Value, string Source, string Reason);
+record Channel(string HardwareType, string SensorType, string SensorIdentifier, string Name, double? Value, string Source, string Reason)
+{
+    public bool Available { get; init; } = Value != null;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public double? RawValue { get; init; } = Value;
+    public string QualityStatus { get; init; } = Value.HasValue ? Quality.Valid : NA;
+    public string Model { get; init; }
+    public string Role { get; init; }
+    public DateTime Measured { get; init; } = DateTime.Now;
+}
 record Snapshot(string Library, string Initialization, string Driver, string Resources, string[] Devices, Channel[] Sensors, string[] Errors, DateTime Updated)
 {
     public DriverCheck PawnIO { get; init; }
     public Dictionary<string, string> ModuleStatus { get; init; } = new();
     public int SensorCount => Sensors.Length;
-    public int AvailableCount => Sensors.Count(x => x.Value != null);
+    public int AvailableCount => Sensors.Count(x => x.Available);
+    public int ReliableCount => Sensors.Count(x => x.Value != null && x.QualityStatus == Quality.Valid);
+    public int SuspiciousCount => AvailableCount - ReliableCount;
     public int MissingCount => SensorCount - AvailableCount;
     public string Text() => string.Join(Environment.NewLine, new[]{
   "XPC Diagnostic "+Core.Version+"   "+Updated.ToString("s"),
   "LibreHardwareMonitorLib "+Library+" • "+Initialization,"PawnIO • "+Driver,"Ресурсы • "+Resources,
   "Устройство • "+PawnIO?.Version+" • "+PawnIO?.Interface+" • Win32 "+PawnIO?.OpenError,
   string.Join(", ",ModuleStatus.Select(p=>p.Key+" • "+p.Value)),
-  $"С показаниями {AvailableCount} из {SensorCount}",
+  $"С показаниями {AvailableCount} из {SensorCount} • проверено {ReliableCount} • сомнительно {SuspiciousCount} • отсутствует {MissingCount}",
   "Ошибки • "+(Errors.Length==0?"нет зарегистрированных":string.Join("; ",Errors)),
   "Оборудование",string.Join("\n",Devices),"HardwareType | SensorType | SensorIdentifier | Название | Значение | Источник | Причина"
- }.Concat(Sensors.Select(s => $"{s.HardwareType} | {s.SensorType} | {s.SensorIdentifier} | {s.Name} | {s.Value?.ToString("G6") ?? "null"} | {s.Source} | {s.Reason}")));
+ }.Concat(Sensors.Select(s => $"{s.HardwareType} | {s.SensorType} | {s.SensorIdentifier} | {s.Name} | {s.RawValue?.ToString("G6") ?? "null"} | {s.Source} | {s.QualityStatus} • {s.Role} {s.Reason}")));
 }
 static class Audit
 {

@@ -137,27 +137,28 @@ partial class Dashboard
         if (indicator != null) { indicator.Foreground = B(live.Stale(Environment.TickCount64) ? amber : green); indicator.ToolTip = service.LastError; }
         if (directStatus == null) return;
         var state = Hardware.State;
-        directStatus.Text = switching ? "Инициализация" : !Hardware.Enabled ? "Прямой опрос выключен" :
+        directStatus.Text = switching ? "Инициализация" : busy && prefs.Direct && !Hardware.Enabled ? "Пауза для чтения ОЗУ" : !Hardware.Enabled ? "Прямой опрос выключен" :
          state.Initialization.StartsWith("Ошибка") ? "Ошибка инициализации • " + state.Initialization :
          state.Initialization is "Не запущена" or "Закрыта" or "Инициализация" ? "Инициализация" :
          state.PawnIO?.OpenError is > 0 ? state.PawnIO.Interface + " • Win32 " + state.PawnIO.OpenError :
          state.Errors.Length > 0 || !state.Driver.StartsWith("запущен") || state.Sensors.Length == 0 ? "Ограниченный доступ • PawnIO " + state.Driver : "Мониторинг активен";
-        if (directSwitch != null) { directSwitch.IsChecked = Hardware.Enabled; directSwitch.IsEnabled = !switching && !busy; }
+        if (directSwitch != null) { directSwitch.IsChecked = busy ? prefs.Direct : Hardware.Enabled; directSwitch.IsEnabled = !switching && !busy; }
         if (retry != null) retry.Visibility = Hardware.Enabled ? Visibility.Visible : Visibility.Collapsed;
     }
-    async Task ChangeDirect(bool enable, bool restart = false)
+    async Task ChangeDirect(bool enable, bool restart = false, bool initial = false)
     {
         if (busy) { directSwitch.IsChecked = Hardware.Enabled; return; }
         if (switching) { if (directSwitch != null) directSwitch.IsChecked = Hardware.Enabled; return; }
-        if (enable && !Hardware.Enabled && MessageBox.Show("Разрешить LibreHardwareMonitorLib опрашивать процессор, видеокарту и плату до закрытия приложения? Для части датчиков библиотека обращается к уже установленному драйверу PawnIO и загружает его модули. Возможен запуск установленного доверенного драйвера. Приложение не устанавливает драйвер и не изменяет защиту Windows.", "Расширенный мониторинг", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+        if (!initial && enable && !Hardware.Enabled && MessageBox.Show("Разрешить LibreHardwareMonitorLib опрашивать процессор, видеокарту и плату при каждом запуске? Выбор можно изменить в настройках. Для части датчиков библиотека обращается к уже установленному драйверу PawnIO и загружает его модули. Возможен запуск установленного доверенного драйвера. Приложение не устанавливает драйвер и не изменяет защиту Windows.", "Расширенный мониторинг", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
         {
             directSwitch.IsChecked = false; return;
         }
-        switching = true; directSwitch.IsEnabled = false; Health();
+        switching = true; if (directSwitch != null) directSwitch.IsEnabled = false;
+        if (!initial) { prefs.Direct = enable; SaveOptions(); } Health();
         try
         {
             if (restart || !enable) await Task.Run(Hardware.Close).WaitAsync(TimeSpan.FromSeconds(6));
-            if (!closed) Hardware.Enabled = enable;
+            if (!closed && enable) await Hardware.Begin();
         }
         catch (Exception ex) { MessageBox.Show("Не удалось перезапустить опрос • " + Audit.Error(ex)); }
         finally { switching = false; if (directSwitch != null) { directSwitch.IsEnabled = true; directSwitch.IsChecked = Hardware.Enabled; } Health(); }
@@ -176,6 +177,7 @@ partial class Dashboard
         indicator = Label("", 14, green); indicator.DataContext = live;
         indicator.SetBinding(TextBlock.TextProperty, new Binding(nameof(LiveViewModel.Status)) { Mode = BindingMode.OneWay });
         AutomationProperties.SetAutomationId(indicator, "LiveStatus");
+        body.Children.Add(Label("Текущее состояние ПК",22,"#FFFFFF",true));
         body.Children.Add(indicator);
         summaryGrid = GridFor(215); body.Children.Add(summaryGrid); FillOverview(summaryGrid);
     }

@@ -63,6 +63,14 @@ static class RamProbe
             ["Channels"] = "Каналы",
             ["Memory Type"] = "Тип",
             ["Gear Mode"] = "Gear",
+            ["Memory Gear Mode"] = "Gear",
+            ["DRAM Gear Mode"] = "Gear",
+            ["Memory Channels"] = "Каналы",
+            ["Memory Controller Clock"] = "Контроллер",
+            ["Memory Clock"] = "MCLK",
+            ["CAS Latency"] = "tCL",
+            ["Command Rate"] = "Command Rate",
+            ["DRAM Frequency"] = "MCLK",
             ["Gear Down Mode"] = "Gear Down Mode",
             ["Power Down Mode"] = "Power Down Mode"
         };
@@ -79,7 +87,11 @@ static class RamProbe
             {
                 string field = labels.GetValueOrDefault(key);
                 if (field == null) field = Regex.Match(key, @"(?:^|\()(t[A-Z][a-zA-Z0-9_]{1,16}|UCLK|MCLK|FCLK)(?:\)|$)").Groups[1].Value;
-                var val = value.Split(" (")[0].Replace(" MHz", "").Trim();
+                var val = value.Split(" (")[0].Replace(" MHz", "").Replace(" clocks", "").Replace(" cycles", "").Trim();
+                if (field == "Gear" && val is "1" or "2" or "4") val = "Gear " + val;
+                if (field == "Gear" && val is not ("Gear 1" or "Gear 2" or "Gear 4")) continue;
+                if (field == "Каналы" && val.EndsWith(" Channel")) val = val[..^8];
+                if (field == "tRCD_RD") field = "tRCDRD"; if (field == "tRCD_WR") field = "tRCDWR";
                 if (field == "Каналы" && Regex.IsMatch(val, @"^\d+\s*x\s*\d+-bit$")) val = Regex.Replace(val, @"\s*x\s*", " x ");
                 if (field != "" && Regex.IsMatch(val, @"^(?:\d{1,6}(?:\.\d+)?T?|DDR[345]|\d+ x \d+-bit|Single|Dual|Quad|Enabled|Disabled|Gear [124])$"))
                 {
@@ -94,6 +106,7 @@ static class RamProbe
                 dimm = "DIMM #" + n; profile = revision = nominal = target = cl = ""; continue;
             }
             if (dimm == "") continue;
+            if (key is "DRAM Manuf." or "DRAM Manufacturer" or "SDRAM Manufacturer") key = "SDRAM Manufacturer (ID)";
             if (key is "SDRAM Manufacturer (ID)" or "DRAM Manufacturer (ID)" or "Part number" or "Max bandwidth" or "Module format" or "Memory type" or "Module Manufacturer(ID)")
             {
                 var v = Clean(value.Split(" (")[0]);
@@ -101,8 +114,8 @@ static class RamProbe
                 if (key == "Memory type") kind = v;
             }
             if (key == "Nominal Voltage") nominal = Regex.Match(value, @"^\d\.\d+").Value;
-            if (key is "XMP" or "EXPO" && value.StartsWith("yes")) revision = Regex.Match(value, @"\d+\.\d+").Value;
-            if (key is "XMP profile" or "EXPO profile") { profile = Clean(value); target = cl = ""; }
+            if (key is "XMP" or "EXPO" && value.StartsWith("yes")) z.Revisions[dimm + key] = Regex.Match(value, @"\d+\.\d+").Value;
+            if (key is "XMP profile" or "EXPO profile") { profile = Clean(value); revision = z.Revisions.GetValueOrDefault(dimm + key.Split()[0], ""); target = cl = ""; }
             if (key == "Min Cycle time") target = Regex.Match(value, @"\(([\d.]+) MHz\)").Groups[1].Value;
             if (key == "Max CL") cl = Regex.Match(value, @"^[\d.]+").Value;
             var m = Regex.Match(line, @"^(JEDEC|XMP|EXPO) #(\d+)\s+([\d.]+)-(\d+)-(\d+)-(\d+)(?:-(\d+))?(?:-([\dT]+|n\.a))?\s+@\s+([\d.]+) MHz(?: \(([\d.]+) Volts?\))?$");
@@ -117,10 +130,15 @@ static class RamProbe
                 }
                 z.Profiles.Add(p);
             }
-            if (key == "00" && kind == "DDR4" && Regex.IsMatch(value, @"^(?:[A-F0-9]{2} ){15}[A-F0-9]{2}$"))
+            if (key == "00" && Regex.IsMatch(value, @"^(?:[A-F0-9]{2} ){15}[A-F0-9]{2}$"))
             {
                 var bytes = value.Split(' ');
-                if (bytes[2] == "0C" && bytes[12] != "FF") z.Modules[dimm + " • Rank SPD"] = (((Convert.ToByte(bytes[12], 16) >> 3) & 7) + 1).ToString();
+                int rankIndex = bytes[2] switch { "0C" => 12, "0B" => 7, _ => -1 };
+                if (rankIndex >= 0 && bytes[rankIndex] != "FF")
+                {
+                    int ranks = ((Convert.ToByte(bytes[rankIndex], 16) >> 3) & 7) + 1;
+                    if (ranks is 1 or 2 or 4 or 8) z.Modules[dimm + " • Rank SPD"] = ranks.ToString();
+                }
             }
         }
         z.State = z.Current.Count + z.Profiles.Count > 0 ? "Данные получены" : "Нет данных";
@@ -131,6 +149,7 @@ sealed class RamProbeResult
 {
     public string State = NA;
     public HashSet<string> Invalid = new();
+    public Dictionary<string, string> Revisions = new();
     public Row Current = new(), Modules = new();
     public List<Row> Profiles = [];
     public DateTime Time = DateTime.Now;

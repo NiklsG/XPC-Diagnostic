@@ -130,10 +130,11 @@ partial class Dashboard
             c.value.Text = value == null ? "Нет данных" : $"{value:F1} {key.Split(' ')[^1]}";
             if (stats.TryGetValue(key, out var s)) c.range.Text = $"Мин. {s.min:F1}    Сред. {s.sum / s.n:F1}    Макс. {s.max:F1}";
             var canvas = c.graph; canvas.Children.Clear(); var w = canvas.ActualWidth; if (w < 10) w = 10;
+            if (canvas.Parent is StackPanel container && container.Parent is Border card) card.Visibility = value == null && focus == null ? Visibility.Collapsed : Visibility.Visible;
+            if (value == null && focus == null) { canvas.Tag = null; continue; }
             int start = lower, end = history.Count - 1;
             while (start <= end && history[start].values[column] == null) start++;
             while (end >= start && history[end].values[column] == null) end--;
-            if (canvas.Parent is StackPanel container && container.Parent is Border card) card.Visibility = value == null && focus == null ? Visibility.Collapsed : Visibility.Visible;
             c.axis.Text = ""; canvas.Tag = null;
             if (start > end) { var reason = Label(Hardware.Missing(key), 13, muted); reason.Width = w; canvas.Children.Add(reason); continue; }
             var first = history[start]; var span = Math.Max(.001, (history[end].time - first.time).TotalSeconds); canvas.Tag = (start, end); c.axis.Text = $"{first.time:HH:mm:ss}   —   {history[end].time:HH:mm:ss}  •  {latestReading.S("Источник • " + key)}"; double height = canvas.Height - 14;
@@ -153,7 +154,7 @@ partial class Dashboard
             for (int i = start; i <= end; i++)
             {
                 var p = history[i];
-                if (i > start && (p.time - history[i - 1].time).TotalSeconds > 2.5 && i >= history.Count - 1200) Flush();
+                if (i > start && (p.time - history[i - 1].time).TotalSeconds > 2.5) Flush();
                 if (p.values[column] is not double x) { Flush(); previousX = -2; continue; }
                 var px = (p.time - first.time).TotalSeconds / span * w;
                 if (i < end && px - previousX < 1 && points.Count > 0) continue;

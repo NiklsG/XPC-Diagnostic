@@ -6,7 +6,9 @@ static class RamReport
     static Row Field(string k, string value, string unit, string source, string time, string state = null)
     {
         if (value is "" or NA) value = null;
-        return new() { ["Параметр"] = k, ["Значение"] = value, ["Единица"] = unit, ["Источник"] = source, ["Время"] = time, ["Статус"] = state ?? (value == null ? NA : Ready) };
+        var quality = Quality.StatusOf(state ?? (value == null ? NA : Ready));
+        if (value != null && Regex.IsMatch(source, "пересчёт|отношение|разность|округлено")) quality = Quality.Calculated;
+        return new() { ["Качество"] = quality, ["Параметр"] = k, ["Значение"] = value, ["Единица"] = unit, ["Источник"] = source, ["Время"] = time, ["Статус"] = state ?? (value == null ? NA : Ready) };
     }
     public static List<Row> Live(Row r)
     {
@@ -41,6 +43,12 @@ static class RamReport
         var frames = Get("Датчики"); var live = frames.LastOrDefault() ?? new();
         var stamp = z.Time.ToString("O"); var now = DateTime.Now.ToString("O");
         var cur = z.Current;
+        Row compared = new(); foreach (var p in cur) compared[p.Key] = p.Value;
+        if (live.N("MCLK МГц") > 0 && cur.N("MCLK") == null)
+        {
+            compared.Clear(); compared["MCLK"] = live.S("MCLK МГц");
+            foreach (var timing in Times) if (live.N(timing + " тактов") > 0) compared[timing] = live.S(timing + " тактов");
+        }
         var modSource = modules.FirstOrDefault()?.GetValueOrDefault("Источник") ?? "Win32_PhysicalMemory";
         var arraySource = Get("Слоты").FirstOrDefault()?.GetValueOrDefault("Источник") ?? "Win32_PhysicalMemoryArray";
         List<Row> Group(string name) { List<Row> rows = []; data.Add(new(Prefix + name, rows)); return rows; }
@@ -70,6 +78,19 @@ static class RamReport
             }
             details.Add(Field(r.S("Слот") + " • Серийный номер", null, "—", "SMBIOS", now, r.Serial == null ? NA : "Только в приложении"));
         }
+        foreach (var mod in modules)
+        {
+            var locator = mod.S("Слот");
+            var channel = Regex.Match(locator, @"(?i)Channel[ _-]*([A-Z0-9]+)[ _-]+DIMM[ _-]*(\d+)");
+            if (channel.Success) details.Add(Field("Физическое расположение • " + locator, "Канал " + channel.Groups[1].Value + " • DIMM " + channel.Groups[2].Value, "—", "SMBIOS • обозначение прошивки", now));
+            var part = mod.S("Артикул");
+            if (part == NA || modules.Count(x => x.S("Артикул") == part) != 1) continue;
+            var matching = z.Modules.Where(x => x.Key.EndsWith(" • Part number") && x.Value == part).ToArray();
+            if (matching.Length != 1) continue;
+            var dimm = matching[0].Key.Split(" • ")[0];
+            details.Add(Field(locator + " • сопоставление", dimm, "—", "Совпадение уникального Part Number", stamp, Quality.Estimated));
+            if (z.Modules.N(dimm + " • Rank SPD") is double ranks && mod.N("Ранг") > 0 && mod.N("Ранг") != ranks) Note("Сведения", "Ранг SPD и SMBIOS расходится для " + locator, "SPD / SMBIOS");
+        }
         foreach (var p in z.Modules)
         {
             var label = p.Key.Replace("SDRAM Manufacturer (ID)", "Производитель чипов").Replace("DRAM Manufacturer (ID)", "Производитель чипов").Replace("Max bandwidth", "Максимальная скорость").Replace("Module format", "Формат").Replace("Module Manufacturer(ID)", "Производитель").Replace("Memory type", "Тип");
@@ -84,7 +105,8 @@ static class RamReport
         foreach (var t in live.Keys.Where(k => k.EndsWith(" тактов") && !k.Contains(" • ") && !times.Any(r => r.S("Параметр") + " тактов" == k))) times.Add(Field(t[..^7], live.S(t), "такты", "HWiNFO", live.S("Замер • " + t)));
         foreach (var p in z.Profiles)
         {
-            p["Сравнение"] = Match(cur, p);
+            p["Сравнение"] = Match(compared, p);
+            p["Рабочий источник"] = cur.N("MCLK") != null ? "CPU-Z" : compared.N("MCLK") != null ? "HWiNFO" : NA;
             p.TryAdd("Режим", null);
             if (p.N("В") is double volts && live.N("DRAM В") is double actual) p["Сравнение напряжения"] = Math.Abs(volts - actual) > .03 ? "Разница более 0,03 В" : "Разница до 0,03 В";
             if (p.N("В") == null) p["Статус напряжения"] = NA;
@@ -109,8 +131,9 @@ static class RamReport
         {
             var rate = mhz * 2;
             control.Add(Field("Эффективная скорость DDR", Val(rate), "MT/s", (cur.N("MCLK") != null ? "CPU-Z" : "HWiNFO") + " • пересчёт измеренной MCLK × 2", cur.N("MCLK") != null ? stamp : live.S("Замер • MCLK МГц")));
-            if (modules.Any(m => m.N("SMBIOS MT/s") is double n && n > 0 && Math.Abs(rate - n) > n * .01)) Note("Сведения", "Скорость отличается от SMBIOS более чем на 1 %. Проверьте конфигурацию и ограничения контроллера.", "MCLK / SMBIOS");
+            if (modules.Any(m => m.N("SMBIOS MT/s") is double n && n > 0 && Math.Abs(rate - n) > n * .01)) Note("Сведения", "Скорость отличается от SMBIOS более чем на 1 %. Скорость могла быть намеренно снижена для стабильности.", "MCLK / SMBIOS");
         }
+        if (intel && cur.S("Gear") == NA && live.N("MCLK МГц") > 0 && live.N("Контроллер МГц") > 0) control.Add(Field("MCLK / контроллер", Val(Math.Round((live.N("MCLK МГц") / live.N("Контроллер МГц")).Value, 3)), "отношение", "HWiNFO • отношение измерений", live.S("Время")));
         if (intel && cur.N("MCLK") > 0 && cur.N("Контроллер") > 0)
         {
             var ratio = (cur.N("MCLK") / cur.N("Контроллер")).Value;
@@ -132,11 +155,12 @@ static class RamReport
             var match = targets.Any(r => r.S("Сравнение").StartsWith("Совпадают"));
             if (match || targets.All(r => r.S("Сравнение").StartsWith("Отличается"))) Note("Сведения", group.Key.Item1 + " • " + group.Key.Item2 + (match ? " • совпадают частота и основные тайминги" : " • параметры отличаются") + ". Выбор в BIOS и ручная настройка не установлены.", "CPU-Z / SPD");
         }
-        if (frames.MaxN("RAM %") >= 90) Note("Предупреждение", frames.MaxN("RAM %") >= 97 ? "Критическая загрузка ОЗУ ≥ 97 %" : "Загрузка ОЗУ ≥ 90 %", "GlobalMemoryStatusEx");
+        if (Insights.Pressure(frames).N("Подряд при ≥90 % и <1 ГиБ") >= 7) Note("Предупреждение", "Доступно менее 1 ГиБ при высокой нагрузке семь отсчётов подряд.", "GlobalMemoryStatusEx");
+        else if (frames.MaxN("RAM %") >= 90) Note("Сведения", "Пик загрузки ОЗУ ≥ 90 %. Устойчивый дефицит не подтверждён", "GlobalMemoryStatusEx");
         if (frames.Any(r => r.N("Лимит ГиБ") > 0 && r.N("Выделено ГиБ") >= .95 * r.N("Лимит ГиБ"))) Note("Предупреждение", "Выделено не менее 95 % системного лимита памяти.", "GetPerformanceInfo");
         if (frames.Any(r => r.Keys.Any(k => k.StartsWith("ECC (") && r.N(k) > 0))) Note("Ошибка", "Ненулевой счётчик ECC. Время возникновения уточните по журналу.", "HWiNFO");
-        foreach (var r in Get("System").Where(r => r.ContainsKey("WHEA RAM")).Take(20)) Note(r.S("WHEA RAM").Contains("ECC") ? "Ошибка" : "Предупреждение", r.S("Дата") + " • " + r.S("WHEA RAM"), "WHEA-Logger");
-        foreach (var code in Get("Инциденты").Concat(Get("BSOD")).Select(r => r.S("BugCheck")).Distinct().Where(x => x is "0x0000001A" or "0x00000050" or "0x0000004E" or "0x0000012B" or "0x0000002E")) Note("Предупреждение", code + " • возможна связь с памятью. Проверьте также драйверы и дамп.", "BugCheck");
+        foreach (var r in Get("System").Where(r => r.ContainsKey("WHEA RAM")).Take(20)) Note("Сведения", r.S("Дата") + " • " + r.S("WHEA RAM") + " • запись журнала, требуется проверка текущего состояния", "WHEA-Logger");
+        foreach (var code in Get("Инциденты").Concat(Get("BSOD")).Select(r => r.S("BugCheck")).Distinct().Where(x => x is "0x0000001A" or "0x00000050" or "0x0000004E" or "0x0000012B" or "0x0000002E")) Note("Сведения", code + " • инцидент за выбранный период, возможна связь с памятью. Проверьте также драйверы и дамп.", "BugCheck");
         if (alerts.Count == 0) Note("Сведения", "По полученным данным предупреждений нет. Проверка не заменяет тест стабильности.", "XPC");
     }
 }

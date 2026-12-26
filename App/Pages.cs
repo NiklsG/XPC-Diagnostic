@@ -13,9 +13,15 @@ partial class Dashboard
     readonly TextBlock status = Label("", 13, green);
     readonly CheckBox startup = Tick("Включать автозагрузку", true), processNames = Tick("Включать имена фоновых процессов", true);
     [DllImport("dwmapi")] static extern int DwmSetWindowAttribute(nint h, int attr, ref int value, int size);
+    static void DarkTitle(Window window)
+    {
+        var h = new WindowInteropHelper(window).Handle;
+        int on = 1;
+        if (DwmSetWindowAttribute(h, 20, ref on, 4) != 0) DwmSetWindowAttribute(h, 19, ref on, 4);
+    }
     void Theme()
     {
-        SourceInitialized += (_, _) => { var h = new WindowInteropHelper(this).Handle; int on = 1; if (DwmSetWindowAttribute(h, 20, ref on, 4) != 0) DwmSetWindowAttribute(h, 19, ref on, 4); };
+        SourceInitialized += (_, _) => DarkTitle(this);
         Resources = (ResourceDictionary)System.Windows.Markup.XamlReader.Parse("""
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 <Style TargetType="ScrollBar">
@@ -84,11 +90,17 @@ partial class Dashboard
     static string Tone(Status s) => s switch { Status.Норма => green, Status.Внимание => amber, Status.Серьёзно => red, _ => muted };
     void Results(int index)
     {
-        var r = report; var g = GridFor(160);
+        var r = report;
+        if(index==0) SummaryCards();
+        var g = GridFor(160);
         foreach (var (level, title) in new[] { (Status.Норма, "Без замечаний"), (Status.Внимание, "Предупреждения"), (Status.Серьёзно, "Критические"), (Status.Недоступно, "Недоступно") })
             g.Children.Add(Card(Label(title, 14, muted), Label(r.Checks.Count(x => x.Level == level).ToString(), 30, Tone(level), true)));
-        body.Children.Add(Label($"Выполнено {r.Checks.Count(x => x.Level != Status.Недоступно)} из {r.Checks.Count} проверок   •   {r.Time:g}", 16));
+        body.Children.Add(Label($"Выполнено {r.Checks.Count(x => x.Completed)} из {r.Checks.Count} проверок   •   {r.Time:g}", 16));
         body.Children.Add(g);
+        foreach (var f in r.Checks.Where(x => !x.Completed || x.Id.StartsWith("LOG-") && x.Value != "0" && x.Level == Status.Норма))
+            body.Children.Add(Label(f.Title + "   •   " + (f.Completed ? "События" : f.State) + "   •   " + f.Description, 14, muted));
+        body.Children.Add(Btn("Рекомендации по результатам", () => ShowPage(14), true));
+        if (expert) body.Children.Add(Btn("Сохранить расширенный отчёт", () => SaveCopy(true)));
         var more = Btn("Ещё  ⌄", () => { });
         var popup = DarkMenu(more);
         void Item(string name, Action a) { var item = new MenuItem { Header = name }; item.Click += (_, _) => a(); popup.Items.Add(item); }
@@ -140,22 +152,26 @@ partial class Dashboard
         var search = Input("Поиск по событиям", 90); search.Width = 185; search.Margin = new(0, 6, 12, 10);
         ComboBox Filter(string key, string prompt) => Choice([prompt, .. rows.Select(x => x.S(key)).Where(x => x != NA).Distinct().Order()], 0);
         var severity = Filter("Статус", "Важность"); var category = Filter("Категория", "Компонент"); var app = Filter("Приложение", "Приложение");
-        var days = Choice(["Весь отчёт", "1 день", "7 дней", "14 дней", "30 дней"], 0);
+        var history = new StackPanel();
+        var days = Choice([History.All, "Текущий сеанс Windows", "Последние 24 часа", "Последние 7 дней", "Последние 30 дней"], 0);
         var grid = Table(); grid.Height = Math.Clamp(72 + rows.Count * 46, 175, 450);
         var side = Label("", 14); side.Width = 245;
         var details = new ScrollViewer { Content = side, Height = grid.Height, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed };
         var layout = new DockPanel(); DockPanel.SetDock(details, Dock.Right); layout.Children.Add(details); layout.Children.Add(grid);
-        foreach (var key in new[] { "Статус", "Дата", "Категория", "Источник", "Код", "Описание", "Количество" })
+        foreach (var key in new[] { "Статус", "Дата", "Период", "Повторяемость", "Оценка события", "Категория", "Источник", "Код", "Описание", "Количество" })
         {
             grid.Columns.Add(new DataGridTextColumn { Binding = new Binding("[" + key + "]"), Header = key, SortMemberPath = "[" + key + "]", Width = key is "Код" or "Количество" ? 85 : 130 });
         }
         void Refresh()
         {
+            history.Children.Clear();
+            foreach (var x in Rows("Инциденты").Where(x => EventReview.Matches(x, days.SelectedIndex, report.Time)).Reverse().Take(100))
+                history.Children.Add(Label("●   " + x.S("Дата") + "    " + x.S("Инцидент") + "   " + x.S("События"), 14, muted));
             details.Visibility = Visibility.Collapsed;
             bool Ok(Row r, string k, ComboBox f) => f.SelectedIndex == 0 || r.S(k) == (string)f.SelectedItem;
             grid.ItemsSource = rows.Where(r => Ok(r, "Статус", severity) && Ok(r, "Категория", category) && Ok(r, "Приложение", app) &&
-             (days.SelectedIndex == 0 || DateTime.TryParse(r.S("Дата"), out var date) && date > DateTime.Now.AddDays(-new[] { 0, 1, 7, 14, 30 }[days.SelectedIndex])) && TextOf(r).Contains(search.Text, StringComparison.OrdinalIgnoreCase))
-             .GroupBy(r => string.Join("|", new[] { "Источник", "Код", "Файл", "Версия", "Модуль", "Исключение", "Устройство события", "BugCheck", "Статус" }.Select(r.S))).Select(g =>
+             EventReview.Matches(r, days.SelectedIndex, report.Time) && TextOf(r).Contains(search.Text, StringComparison.OrdinalIgnoreCase))
+             .GroupBy(r => string.Join("|", new[] { "Источник", "Код", "Файл", "Версия", "Модуль", "Исключение", "Устройство события", "BugCheck", "Статус", "Период", "Оценка события" }.Select(r.S))).Select(g =>
              {
                  Row r = new(); foreach (var pair in g.First()) r[pair.Key] = pair.Value; r.Put("Количество", g.Count());
                  r["Записи"] = string.Join("\n", g.Select(x => x.S("Дата") + " " + (x.ContainsKey("Инцидент") ? x.S("Инцидент") : ""))); return r;
@@ -170,12 +186,12 @@ partial class Dashboard
             if (CollectionViewSource.GetDefaultView(grid.ItemsSource) is ListCollectionView view)
                 view.CustomSort = Comparer<Row>.Create((a, b) => (descending ? -1 : 1) * (k is "Код" or "Количество" ? Nullable.Compare(a.N(k), b.N(k)) : string.Compare(a.S(k), b.S(k), StringComparison.CurrentCultureIgnoreCase)));
         };
-        grid.SelectionChanged += (_, _) => { if (grid.SelectedItem is Row r) { details.Visibility = Visibility.Visible; var age = DateTime.TryParse(r.S("Дата"), out var d) ? DateTime.Now - d : TimeSpan.Zero; side.Text = $"{(age.TotalDays > 7 ? "Архив" : "Недавнее")} • {(int)age.TotalDays} дн. {age.Hours} ч. назад\n\n" + TextOf(r); } };
+        grid.SelectionChanged += (_, _) => { if (grid.SelectedItem is Row r) { details.Visibility = Visibility.Visible; side.Text = TextOf(r); } };
         foreach (var f in new[] { severity, category, app, days }) f.SelectionChanged += (_, _) => Refresh();
         search.TextChanged += (_, _) => Refresh(); Refresh();
-        body.Children.Add(Card(Label("Поиск в отчёте за " + report.Days + " дн.", 14, muted), Line(search, days, severity, category, app), layout));
-        body.Children.Add(Label("Хронология инцидентов", 18));
+        body.Children.Add(Card(Label(report.Days == 0 ? History.All+" • "+History.Limits : $"Фильтры применяются к собранным данным за {report.Days} дн.", 14, muted), Line(search, days, severity, category, app), layout));
+        body.Children.Add(Label("Последние 100 инцидентов перезапуска • полная выборка в разделе «Хронология»", 16));
         if (Rows("Инциденты").Count == 0) body.Children.Add(Label("Нет записей за выбранный период", 14, muted));
-        foreach (var x in Rows("Инциденты").AsEnumerable().Reverse().Take(100)) body.Children.Add(Label("●   " + x.S("Дата") + "    " + x.S("Инцидент") + "   " + x.S("События"), 14, muted));
+        body.Children.Add(history);
     }
 }

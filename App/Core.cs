@@ -18,13 +18,29 @@ record Block(string Title, List<Row> Rows, string Error = null)
 {
     public DateTime CollectedAt { get; init; } = DateTime.Now;
     public double ElapsedMs { get; set; }
+    public string Source => Provenance?.S("Использован источник") ?? Title switch
+    {
+        "Датчики" => "Источники и метки времени указаны в отсчётах",
+        "Реестр устройств" or "Драйверы" => "Win32_PnPEntity / Win32_PnPSignedDriver",
+        Applications.Details => "PerfProc / Process",
+        Insights.Timeline => "Журналы Windows и подтверждённые дампы",
+        History.Coverage => "Windows Event Log",
+        Configurations.Changes or "Конфигурации" => "Сохранённые локальные снимки XPC",
+        "Вентиляторы" => "LibreHardwareMonitorLib",
+        _ when Title.StartsWith("ОЗУ • ") => "См. поля источника",
+        _ => "XPC • объединение данных"
+    };
+    public string QualityStatus => Error != null ? Quality.StatusOf(Error) : Rows.Count == 0 ? NA : Title is Insights.Advice or Insights.Timeline or "Текущая диагностика" ? Quality.Estimated : Provenance == null ? Quality.Calculated : Quality.Valid;
     [System.Text.Json.Serialization.JsonIgnore] public Row Provenance { get; set; }
 }
 record Job(string Title, Func<List<Row>> Read);
 record Report(string Order, string Comment, string Mode, int Days, DateTime Time, List<Block> Data, List<Finding> Checks)
 {
     public string AppVersion => Core.Version;
-    public string SchemaVersion => "1.1.3";
+    public string SchemaVersion => "1.2.3";
+    public string ReportMode { get; init; } = "Расширенный";
+    public string Summary => Export.Summary(this);
+    public object SensorQuality => new { HardwareDiagnostics.SensorCount, HardwareDiagnostics.AvailableCount, HardwareDiagnostics.ReliableCount, HardwareDiagnostics.SuspiciousCount, HardwareDiagnostics.MissingCount };
     public bool DirectPolling { get; init; } = Hardware.Enabled;
     public Snapshot HardwareDiagnostics { get; init; } = Hardware.State;
     public Guid ReportId { get; init; } = Guid.NewGuid();
@@ -37,7 +53,7 @@ record Report(string Order, string Comment, string Mode, int Days, DateTime Time
 }
 static class Core
 {
-    public const string NA = "Нет данных", Version = "1.2.0", Storage = @"root\Microsoft\Windows\Storage";
+    public const string NA = "Нет данных", Version = "1.3.0-preview", Storage = @"root\Microsoft\Windows\Storage";
     public static string Clean(string s)
     {
         foreach (var name in new[] { Environment.UserName, Environment.MachineName }.Where(x => x.Length > 0))

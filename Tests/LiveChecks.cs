@@ -11,7 +11,7 @@ partial class Dashboard
         var thread = new Thread(() =>
         {
             var app = new Application();
-            var w = new Dashboard();
+            var w = new Dashboard(false);
             app.DispatcherUnhandledException += (_, e) => { failure = e.Exception; e.Handled = true; w.Close(); };
             w.ContentRendered += Run;
             async void Run(object sender, EventArgs args)
@@ -56,11 +56,37 @@ partial class Dashboard
         {
             busy = true; report = null; ShowPage(0);
             var tile = tiles["Процессор"];
-            var scan = Scan.Start(0, 7, false, "", "", new Progress<(int, string)>(), false, false, service);
+            var scan = Scan.Start(0, 0, false, "", "", new Progress<(int, string)>(), false, false, service);
             await Active("during");
             Require(!scan.IsCompleted && ReferenceEquals(tile.text, tiles["Процессор"].text) && tile.bar.Visibility == Visibility.Visible, "in-place card");
             report = await scan; busy = false; ShowPage(0);
             var htmlNow = Export.Html(report);
+            void ClickDialog(string text)
+            {
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
+                {
+                    var dialog = OwnedWindows.Cast<Window>().Single();
+                    var button = Desc<Button>(dialog).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == text);
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }));
+            }
+            var jsonFile = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json");
+            ClickDialog("Сохранить отчёт");
+            Completed(report, d =>
+            {
+                Require(d.FileName.StartsWith("XPC_") && d.InitialDirectory.Length > 0, "save defaults");
+                d.FileName = jsonFile;
+                if (i == 0) return false;
+                ClickDialog("Закрыть");
+                return true;
+            });
+            if (i == 0) Require(!File.Exists(jsonFile), "cancel save");
+            else
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(jsonFile));
+                Require(doc.RootElement.GetProperty("ReportId").GetGuid() == report.ReportId, "saved latest snapshot");
+                File.Delete(jsonFile);
+            }
             Require(report.Data.Single(b => b.Title == "Датчики").Rows.Count == 7, "seven frames");
             await Active("after");
             Require(Export.Html(report) == htmlNow, "immutable report");
@@ -69,6 +95,17 @@ partial class Dashboard
             await Task.Delay(500); var popup = button.ContextMenu;
             Require(popup.IsOpen && popup.ActualWidth > 0 && popup.Template != null, "menu");
             popup.IsOpen = false;
+            var openTimeline=Desc<Button>(body).First(b=>b.Content is string s && s.StartsWith("BSOD"));
+            openTimeline.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(350);
+            var incidents=Desc<DataGrid>(body).First();
+            Require(page==16 && incidents.Items.Count==Rows(Insights.Timeline).Count(r=>r.S("Событие")=="BSOD"),"overview incident link");
+            if(incidents.Items.Count>0) incidents.SelectedIndex=0;
+            var pickers=Desc<ComboBox>(body).ToArray();
+            pickers[1].SelectedIndex=0;
+            foreach(var scale in new[]{0,1,2}) {pickers[0].SelectedIndex=scale; await Task.Delay(100);}
+            Require(Desc<Canvas>(body).Any(c=>c.Children.Count>0) || Rows(Insights.Timeline).Count==0,"timeline chart");
+            ShowPage(17); await Task.Delay(150);ShowPage(18);await Task.Delay(150);
             expert = true; ShowPage(2); await Active("expert charts");
             Require(charts["CPU %"].graph.Children.Count > 0, "chart drawn");
             WindowState = WindowState.Minimized; await Active("minimized");

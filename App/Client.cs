@@ -11,25 +11,29 @@ partial class Dashboard
     readonly DockPanel top = new() { Margin = new(0, 0, 0, 12) };
     readonly TextBox logBox = new() { IsReadOnly = true, FontFamily = new("Consolas"), FontSize = 14, Background = B(panel), Foreground = B("#F8FAFC"), Padding = new(12), HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Height = 440 };
     [DllImport("kernel32")] static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint id);
-    async void Restart() => await Elevate(false);
-    async Task<bool> Elevate(bool resume)
+    bool elevating;
+    async void Restart() => await Elevate();
+    async Task<bool> Elevate()
     {
-        if ((!resume && busy) || csv != null) { MessageBox.Show("Сначала завершите диагностику и запись."); return false; }
+        if (elevating || updating || switching || busy || csv != null) { MessageBox.Show("Сначала завершите диагностику и запись."); return false; }
         try
         {
+            elevating = true; IsEnabled = false;
             var id = Guid.NewGuid().ToString("N");
             using var pipe = new NamedPipeServerStream("XPC-" + id, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath, "--restore " + id) { UseShellExecute = true, Verb = "runas" });
             using var timeout = new CancellationTokenSource(15000);
             await pipe.WaitForConnectionAsync(timeout.Token);
             if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint pid) || pid != child.Id) throw new IOException();
-            var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new[] { order.Text, comment.Text, resume ? "scan" : "edit", mode.SelectedIndex.ToString(), period.SelectedIndex.ToString(), online.IsChecked.ToString(), startup.IsChecked.ToString(), processNames.IsChecked.ToString() });
+            var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new[] { order.Text, comment.Text, "edit", mode.SelectedIndex.ToString(), period.SelectedIndex.ToString(), online.IsChecked.ToString(), startup.IsChecked.ToString(), processNames.IsChecked.ToString() });
             await pipe.WriteAsync(BitConverter.GetBytes(bytes.Length), timeout.Token);
             await pipe.WriteAsync(bytes, timeout.Token);
             byte[] ack = new byte[1]; await pipe.ReadExactlyAsync(ack, timeout.Token);
             if (ack[0] == 1) { Close(); return true; }
         }
-        catch { if (!resume) MessageBox.Show("Перезапуск отменён или передача не состоялась. Данные сохранены в текущем окне."); }
+        catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223) { }
+        catch { Notice("Ограниченный режим", "Передача данных не состоялась. Данные сохранены в текущем окне.", "Закрыть"); }
+        finally { elevating = false; if (!closed) IsEnabled = true; }
         return false;
     }
     async Task Restore()
@@ -51,7 +55,7 @@ partial class Dashboard
             period.SelectedIndex = Math.Clamp(int.Parse(fields[4]), 0, period.Items.Count - 1);
             online.IsChecked = fields[5] == "True"; startup.IsChecked = fields[6] == "True"; processNames.IsChecked = fields[7] == "True";
             await pipe.WriteAsync(new byte[] { 1 }, timeout.Token);
-            if (fields[2] == "scan") Start();
+            // Continue editing after handoff. Network consent remains local to each scan.
         }
         catch { MessageBox.Show("Поля заказа не перенесены. Вернитесь в исходное окно."); }
     }
@@ -59,6 +63,9 @@ partial class Dashboard
     {
         if (logBox.Parent is Panel old) old.Children.Remove(logBox);
         body.Children.Add(DriverCard());
+        body.Children.Add(Line(Btn("Установка и восстановление PawnIO", Wizard), Btn("Повторить диагностику", Start)));
+        foreach (var p in Rows("PawnIO")) body.Children.Add(Label(TextOf(p), 14, muted));
+        if (Rows("Вентиляторы").Count > 0) body.Children.Add(DataTable(Rows("Вентиляторы"), ["Назначение", "Канал", "Сейчас RPM", "Мин. RPM", "Макс. RPM", "Среднее RPM", "Контроллер", "Статус"]));
         body.Children.Add(Line(Btn("Экспорт журнала TXT", () =>
         {
             var d = new SaveFileDialog { FileName = "XPC_Sensors_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt", Filter = "TXT|*.txt" };
@@ -72,12 +79,16 @@ partial class Dashboard
         var last = !Hardware.Enabled ? report?.HardwareDiagnostics : null;
         if (last != null)
         {
+            if (ReferenceEquals(last, shownSnapshot)) return;
+            shownSnapshot = last;
             logBox.Text = "Последняя диагностика\n" + last.Text() + "\n\n" + string.Join("\n", report.Unavailable.Select(p => p.Key + " • " + p.Value));
             logBox.ScrollToHorizontalOffset(x); logBox.ScrollToVerticalOffset(y);
             return;
         }
+        shownSnapshot = null;
         logBox.Text = Hardware.State.Text() + "\n\n" + Hardware.PowerReason + "\n" + string.Join("\n", Sensors.Keys.Select(k => k + " • " + (latestReading.N(k) != null ? latestReading.S(k) + " • " + latestReading.S("Источник • " + k) : Hardware.Missing(k))));
         logBox.ScrollToHorizontalOffset(x); logBox.ScrollToVerticalOffset(y);
     }
+    Snapshot shownSnapshot;
     Row latestReading = new();
 }

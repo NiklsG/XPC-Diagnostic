@@ -55,6 +55,8 @@ static class Hardware
                 }
                 List<double> temps = [], clocks = [];
                 int gpu = 0;
+                var board = string.Join(" / ", pc.Hardware.Where(x => x.HardwareType is HardwareType.Motherboard or HardwareType.Cpu).Select(x => Clean(x.Name)));
+                var measured = DateTime.Now;
                 void Visit(IHardware h)
                 {
                     var type = h.HardwareType.ToString(); devices.Add(type + " • " + Clean(h.Name));
@@ -78,7 +80,11 @@ static class Hardware
                         var why = failure != "" ? failure : raw == null ? "Датчик возвращает null" : reading == null ? "Значение не является конечным числом" : package && reading <= 0 ? "Некорректная мощность CPU" : "";
                         if (cpu && intel == "Модуль недоступен" && s.SensorType is SensorType.Power or SensorType.Clock or SensorType.Temperature)
                             why = (why == "" ? "" : why + " • ") + "IntelMSR недоступен";
-                        all.Add(new(type, s.SensorType.ToString(), Clean(s.Identifier.ToString()), Clean(s.Name), why == "" ? reading : null, "LibreHardwareMonitorLib", why));
+                        var channel = Quality.Evaluate(new Channel(type, s.SensorType.ToString(), Clean(s.Identifier.ToString()), Clean(s.Name), why == "" ? reading : null, "LibreHardwareMonitorLib", why) { RawValue = raw.HasValue && float.IsFinite(raw.Value) ? raw.Value : null }, Clean(h.Name), board, measured);
+                        all.Add(channel);
+                        if (channel.Role != null && channel.QualityStatus is Quality.Valid or Quality.Estimated && reading != null) r.Put("RPM • " + channel.SensorIdentifier, reading);
+                        if (package && reading == 0) r["Нулевой ответ CPU"] = "Да";
+                        if (channel.Value == null) continue;
                         RamLive.Channel(r, s.Name, s.SensorType.ToString(), reading, s.Identifier.ToString());
                         if (reading is not double v) continue;
                         if (package && v <= 0) { if (v == 0) r["Нулевой ответ CPU"] = "Да"; continue; }
@@ -99,7 +105,10 @@ static class Hardware
                             case SensorType.Clock when cpu && (IsCore(n) || h.Identifier.ToString().Contains("intelcpu") && s.Index > 0 && !n.Contains("effective") && !n.Contains("bus") && !n.Contains("ring")): clocks.Add(v); key = name + " МГц"; break;
                             case SensorType.Power when package: key = "CPU Вт"; break;
                             case SensorType.Power when graphics && (n.Contains("package") || n.Contains("board") || n == "gpu power"): key = "GPU Вт"; break;
-                            case SensorType.Fan: key = graphics ? "GPU об/мин" : n.Contains("cpu") ? "CPU об/мин" : n.Contains("system") || n.Contains("chassis") || n.Contains("sys fan") ? "Система об/мин" : name + " об/мин"; break;
+                            case SensorType.Fan: key = channel.Role switch { "GPU FAN" => "GPU об/мин", "CPU FAN" => "CPU об/мин", "SYS FAN" or "CHA FAN" => "Система об/мин", _ => channel.Role + " об/мин" }; break;
+                            case SensorType.Clock when graphics: key = n.Contains("effective") ? "GPU эффективная МГц" : n.Contains("memory") ? "Память МГц" : n.Contains("core") ? "GPU МГц" : null; break;
+                            case SensorType.Voltage when graphics && n.Contains("core"): key = "GPU В"; break;
+                            case SensorType.Control when graphics && n.Contains("fan"): key = "GPU вентилятор %"; break;
                             case SensorType.Load when graphics && n == "gpu core": key = "GPU %"; break;
                         }
                         if (key != null) r.Put(prefix + key, v);

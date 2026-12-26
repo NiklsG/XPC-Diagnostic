@@ -1,7 +1,7 @@
 name: Windows x64
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
     tags: ['v*.*.*']
   pull_request:
     branches: [main]
@@ -26,18 +26,29 @@ jobs:
         run: |
           dotnet build XPC.slnx -c Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project Tests -c Release --no-build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet publish App/XPC.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o portable
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $exe = Get-Item 'portable/XPC Diagnostic.exe'
-          $version = $exe.VersionInfo.FileMajorPart, $exe.VersionInfo.FileMinorPart, $exe.VersionInfo.FileBuildPart -join '.'
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and ($env:GITHUB_REF_NAME -cnotmatch '^v\d+\.\d+\.\d+$' -or $env:GITHUB_REF_NAME -cne "v$version")) { throw "Version mismatch $version" }
+          $version = $exe.VersionInfo.ProductVersion.Split('+')[0]
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and ($env:GITHUB_REF_NAME -cnotmatch '^v\d+\.\d+\.\d+(-preview(\.\d+)?)?$' -or $env:GITHUB_REF_NAME -cne "v$version")) { throw "Version mismatch $version" }
+          $check = Start-Process -FilePath $exe.FullName -ArgumentList '--verify-resources' -WindowStyle Hidden -Wait -PassThru
+          if ($check.ExitCode) { throw 'Missing monitoring resources' }
+          $notes = ".github/releases/v$version.md"
+          if (Test-Path -LiteralPath $notes) { Copy-Item -LiteralPath $notes -Destination release-notes.md }
+          elseif ($version.Contains('-')) { throw 'Missing preview release notes' }
+          else { "XPC Diagnostic $version для Windows x64. Сверьте SHA-256 перед запуском." | Set-Content release-notes.md -Encoding utf8 }
           $name = 'XPC-Diagnostic-win-x64.exe'
           Copy-Item $exe.FullName $name
           "$((Get-FileHash $name).Hash)  $name" | Set-Content "$name.sha256" -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
-          path: XPC-Diagnostic-win-x64.exe*
+          path: |
+            XPC-Diagnostic-win-x64.exe
+            XPC-Diagnostic-win-x64.exe.sha256
+            release-notes.md
           if-no-files-found: error
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -54,4 +65,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create $env:GITHUB_REF_NAME XPC-Diagnostic-win-x64.exe XPC-Diagnostic-win-x64.exe.sha256 --repo $env:GITHUB_REPOSITORY --verify-tag --title "XPC Diagnostic $env:GITHUB_REF_NAME" --notes "Windows 10 и 11 x64. Скачайте XPC-Diagnostic-win-x64.exe и запустите без установки. Контрольная сумма находится в файле .sha256."
+          $tag = $env:GITHUB_REF_NAME
+          $flags = @()
+          if ($tag -cmatch '^v\d+\.\d+\.\d+-preview(\.\d+)?$') { $flags = @('--prerelease', '--latest=false') }
+          elseif ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Invalid release tag' }
+          $file = 'XPC-Diagnostic-win-x64.exe'
+          if ((Get-Content "$file.sha256" -Raw).Trim() -cne "$((Get-FileHash $file -Algorithm SHA256).Hash)  $file") { throw 'Checksum mismatch' }
+          gh release create $tag $file "$file.sha256" --repo $env:GITHUB_REPOSITORY --verify-tag --title "XPC Diagnostic $tag" --notes-file release-notes.md @flags

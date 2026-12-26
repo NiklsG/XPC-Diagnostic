@@ -14,11 +14,11 @@ partial class Dashboard : Window
 {
     const string bg = "#090B10", panel = "#151823", accent = "#8B5CF6", muted = "#94A3B8", green = "#22C55E", amber = "#F59E0B", red = "#EF4444";
     static Brush B(string color) => new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
-    static readonly string[] pages = ["Обзор", "Комплектующие", "Мониторинг", "Диагностика", "Ошибки Windows", "Драйверы", "Сеть", "Отчёты", "Настройки", "Компоненты Windows", "Синие экраны", "Накопители", "Отладка датчиков", "Оперативная память"];
+    static readonly string[] pages = ["Обзор", "Комплектующие", "Мониторинг", "Диагностика", "Ошибки Windows", "Драйверы", "Сеть", "Отчёты", "Настройки", "Компоненты Windows", "Синие экраны", "Накопители", "Отладка датчиков", "Оперативная память", "Рекомендации", "Приложения", "Хронология", "История оборудования", "Сравнение отчётов"];
     readonly StackPanel menu = new(), body = new();
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     readonly TextBox order = Input("Номер заказа", 32), comment = Input("Описание проблемы", 700);
-    readonly ComboBox mode = Choice(Scan.Modes, 1), period = Choice(["7 дней", "14 дней", "30 дней", "90 дней"], 2);
+    readonly ComboBox mode = Choice(Scan.Modes, 1), period = Choice(["7 дней", "14 дней", "30 дней", "90 дней", History.All], 2);
     readonly CheckBox online = Tick("Проверить интернет и домашнюю сеть. Перед отправкой запросов я увижу адреса.", false);
     readonly CheckBox html = Tick("HTML", true), json = Tick("JSON", true), zip = Tick("ZIP", true);
     readonly TextBlock stage = Label("", 14, muted);
@@ -28,6 +28,7 @@ partial class Dashboard : Window
     string folder, systemDisk;
     int page;
     bool busy;
+    CancellationTokenSource cancellation;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     StreamWriter csv;
     readonly Dictionary<string, (double min, double sum, double max, long n)> stats = new();
@@ -35,6 +36,7 @@ partial class Dashboard : Window
     public static void Main()
     {
         if (Environment.GetCommandLineArgs().Contains("--verify-resources")) { Environment.ExitCode = Audit.Complete ? 0 : 4; return; }
+        if (Environment.GetCommandLineArgs() is [_, "--apply-update"]) { Installer.Run(); return; }
         var app = new Application();
         app.DispatcherUnhandledException += (_, e) => { MessageBox.Show("Не удалось выполнить операцию. " + e.Exception.GetType().Name, "XPC"); e.Handled = true; };
         app.Run(new Dashboard());
@@ -64,9 +66,9 @@ partial class Dashboard : Window
 """);
         b.Click += (_, _) => click(); return b;
     }
-    internal Dashboard()
+    internal Dashboard(bool interactive = true)
     {
-        Theme(); Title = "XPC Diagnostic"; Background = B(bg); FontFamily = new("Segoe UI"); FontSize = 15;
+        LoadOptions(); Theme(); Title = "XPC Diagnostic"; Background = B(bg); FontFamily = new("Segoe UI"); FontSize = 15;
         Width = Math.Min(1320, SystemParameters.WorkArea.Width); Height = Math.Min(890, SystemParameters.WorkArea.Height);
         WindowStartupLocation = WindowStartupLocation.CenterScreen; UseLayoutRounding = true;
         DockPanel root = new() { Background = B(bg) };
@@ -78,10 +80,13 @@ partial class Dashboard : Window
         var view = new Viewbox { Child = root, StretchDirection = StretchDirection.DownOnly };
         Content = view; SizeChanged += (_, _) => { double w = Math.Max(820, ActualWidth - 18); root.Width = w; root.Height = Math.Max(570, (ActualHeight - 42) * w / Math.Max(1, ActualWidth - 18)); };
         timer.Tick += (_, _) => Health();
-        Closed += (_, _) => { closed = true; timer.Stop(); service.Updated -= Deliver; service.Dispose(); csv?.Dispose(); if (Hardware.Enabled) Task.Run(Hardware.Close).Wait(1200); };
+        Closed += (_, _) => { closed = true; cancellation?.Cancel(); timer.Stop(); service.Updated -= Deliver; service.Dispose(); csv?.Dispose(); if (Hardware.Enabled) Task.Run(Hardware.Close).Wait(1200); };
         Loaded += async (_, _) =>
         {
-            ShowPage(0); StartMonitoring(); await Restore();
+            ShowPage(0);
+            Installer.Ready();
+            if (!interactive) StartMonitoring();
+            else if (!await Welcome()) return;
             var data = await Task.WhenAll(Inventory.Jobs(true).Where(j => j.Title is "Процессор" or "Память" or "Видеокарта" or "Накопители" or "Windows" or "Тома").Select(j => Run(j)));
             try { var map = await Task.Run(Native.Volumes).WaitAsync(TimeSpan.FromSeconds(2)); systemDisk = map.GetValueOrDefault(Environment.SystemDirectory[..2]); } catch { }
             preview.AddRange(data); systemVolume = preview.Find(b => b.Title == "Тома")?.Rows.Find(t => t.S("Системный") == "Да"); if (page is 0 or 3 && summaryGrid != null) FillOverview(summaryGrid); else if (page == 1 && !busy && report == null) ShowPage(page);
@@ -90,8 +95,8 @@ partial class Dashboard : Window
     void ShowPage(int index)
     {
         tiles.Clear(); directStatus = null; summaryGrid = null; page = index; menu.Children.Clear(); charts.Clear(); status.Text = busy ? "●  Идёт проверка" : report == null ? "●  Готов к проверке" : "●  Проверка завершена";
-        string icons = "\uE80F\uE950\uE9D9\uE9D5\uE7BA\uE964\uE774\uE8A5\uE713\uE9D9\uE7F4\uEDA2\uE9D9\uE964";
-        foreach (int i in expert ? new[] { 0, 1, 13, 2, 3, 4, 10, 5, 11, 6, 9, 12, 7, 8 } : new[] { 0 })
+        string icons = "\uE80F\uE950\uE9D9\uE9D5\uE7BA\uE964\uE774\uE8A5\uE713\uE9D9\uE7F4\uEDA2\uE9D9\uE964\uE946\uE71D\uE81C\uE823\uE8B1";
+        foreach (int i in expert ? new[] { 0, 1, 13, 2, 15, 3, 14, 4, 16, 17, 18, 10, 5, 11, 6, 9, 12, 7, 8 } : new[] { 0 })
         {
             if (expert && i is 0 or 3 or 9) { var h = Label(i == 0 ? "ОСНОВНОЕ" : i == 3 ? "ДИАГНОСТИКА" : "СИСТЕМА", 11, muted, true); h.Margin = new(10, 7, 0, 1); menu.Children.Add(h); }
             int n = i; var button = Btn("", () => ShowPage(n), index == i);
@@ -105,6 +110,14 @@ partial class Dashboard : Window
         body.BeginAnimation(OpacityProperty, new DoubleAnimation(.25, 1, TimeSpan.FromMilliseconds(220)));
         void Add(UIElement el) => body.Children.Add(el);
         if (expert) { Add(Label(index == 9 ? Sources.Title : pages[index], 30, "#FFFFFF", true)); Add(new Border { Height = 16 }); }
+        updateBadge = Btn("", () => _ = CheckUpdates(true));
+        Badge(); Add(updateBadge);
+        if (!expert) Add(Label(Analysis.Admin ? "●  Администратор" : "●  Ограниченный режим • обычные права", 13, muted));
+        if(index==17) { HardwareHistory(); return; }
+        if(index==18) { ComparePage(); return; }
+        if(index==16 && report!=null) { IncidentPage(); return; }
+        if (index is 14 or 15 or 16) { SupportPage(index); return; }
+        if (index == 5 && report != null) { Add(DataTable(Rows("Реестр устройств"), ["Состояние", "Устройство", "Код", "Виртуальное", "Производитель", "Версия", "Дата драйвера", "Hardware ID", "Класс"])); return; }
         if (index == 13) { MemoryPage(); return; }
         if (index == 12) { DebugPage(); return; }
         if (index == 2) { Monitoring(); return; }
@@ -124,6 +137,7 @@ partial class Dashboard : Window
         }
         if (index == 8)
         {
+            Add(UpdateCard());
             Add(Card(Label("Конфиденциальность следующего отчёта", 18), startup, processNames)); Add(DriverCard());
             Add(Card(Label("Расширенная диагностика", 20), Label("Права администратора могут открыть доступ к SMART, TPM и заголовкам дампов. Номер заказа и описание переносятся в новое окно для той же учётной записи.", 14, muted),
              new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator) ? Label("Запущено с повышенными правами", 15, green) :
@@ -133,14 +147,14 @@ partial class Dashboard : Window
         if (index is 0 or 3) { Overview(); if (expert && !busy && report == null) Add(DriverCard()); }
         if (index == 4 && report != null) { EventsPage(); return; }
         if (index is 10 or 11) { StorageOrCrash(index); return; }
-        if (busy) { Add(Card(stage, progress)); if (index is 0 or 3 or 7) return; }
+        if (busy) { Add(Card(stage, progress,Btn("Отменить диагностику",()=>{ if(cancellation!=null){ cancellation.Cancel();stage.Text="Отмена • завершение текущего чтения"; } }))); if (index is 0 or 3 or 7) return; }
         if (!busy && report != null && index is 0 or 3 or 7)
         {
             Results(index); return;
         }
         if (!busy && index is 0 or 3 or 6)
         {
-            Add(Card(Label("При запуске программа соберёт характеристики компьютера, температуры, показатели оборудования и системные ошибки. Отчёт останется на вашем ПК" + (RamProbe.Installed ? " Для проверки памяти используется установленный CPU-Z." : ""), 14, muted), Line(mode, period, Launch()),
+            Add(Card(Label("При запуске программа соберёт характеристики компьютера, температуры, показатели оборудования и системные ошибки. Отчёт останется на вашем ПК" + (RamProbe.Installed ? " Для проверки памяти используется установленный CPU-Z." : ""), 14, muted), Line(mode, period, Launch()), Label(History.Limits,13,muted),
              Label("Номер заказа   ·   необязательно", 13, muted), order, Label("Описание проблемы   ·   без личных данных и паролей", 13, muted), comment,
              Label("В отчёт могут войти имена программ и коды сбоев. Данные не отправляются автоматически.", 13, muted),
              online));
@@ -148,7 +162,7 @@ partial class Dashboard : Window
         }
         var blocks = report?.Data ?? preview;
         if (report == null) Add(Label("Для получения всех данных запустите диагностику в разделе «Обзор».", 15, muted));
-        foreach (var b in blocks.Where(b => index switch { 4 => b.Title is "System" or "Application" or "BSOD", 5 => b.Title is "Драйверы" or "Устройства" or "Видеокарта", 6 => b.Title is "Сеть" or "Частоты Wi-Fi" or "Профили сети" or "IP • настройки" or "Wi-Fi" or "Проверка сети", _ => true })) Details(b);
+        foreach (var b in blocks.Where(b => index switch { 4 => b.Title is "System" or "Application" or "BSOD", 5 => b.Title is "Драйверы" or "Устройства" or "Видеокарта", 6 => b.Title is "Сетевые интерфейсы" or "Сеть" or "Частоты Wi-Fi" or "Профили сети" or "IP • настройки" or "Wi-Fi" or "Проверка сети", _ => true })) Details(b);
         if (index == 4) Add(Card(Label("Справочник BSOD", 19), Label(string.Join("\n", History.Codes.Select(p => $"0x{p.Key:X8}    {p.Value}")), 14, muted)));
     }
     void Licenses()
@@ -177,34 +191,35 @@ partial class Dashboard : Window
     static void Open(string path) { try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch { MessageBox.Show("Не удалось открыть файл или папку."); } }
     async void Start()
     {
-        if (busy || switching) return;
-        int m = mode.SelectedIndex, days = new[] { 7, 14, 30, 90 }[period.SelectedIndex];
-        if (!Analysis.Admin && csv == null && (RamProbe.Installed || !Audit.Driver().Contains("не найдена")))
-        {
-            busy = true;
-            if (await Elevate(true)) return;
-            busy = false;
-        }
+        if (busy || updating || elevating) return;
+        if (switching) { Notice("Инициализация датчиков", "Дождитесь окончания инициализации.", "Закрыть"); return; }
+        int m = mode.SelectedIndex, days = new[] { 7, 14, 30, 90, 0 }[period.SelectedIndex];
         if (online.IsChecked == true && MessageBox.Show("Проверить связь с роутером и 1.1.1.1 и запросить адрес example.com у вашей службы DNS? При отказе продолжится локальная проверка.", "Проверка сети", MessageBoxButton.YesNo) != MessageBoxResult.Yes) online.IsChecked = false;
+        var prior=report;
+        cancellation=new();
         busy = true; report = null; progress.Value = 0; stage.Text = "Определение комплектующих"; ShowPage(0);
         try
         {
-            var snapshot = await Scan.Start(m, days, online.IsChecked == true, order.Text, comment.Text, new Progress<(int, string)>(x => { progress.Value = Math.Max(progress.Value, x.Item1); stage.Text = $"{progress.Value}%   ·   {x.Item2}"; }), startup.IsChecked == true, processNames.IsChecked == true, service, true); report = snapshot;
+            var snapshot = await Scan.Start(m, days, online.IsChecked == true, order.Text, comment.Text, new Progress<(int, string)>(x => { progress.Value = Math.Max(progress.Value, x.Item1); stage.Text = $"{progress.Value}%   ·   {x.Item2}"; }), startup.IsChecked == true, processNames.IsChecked == true, service, prefs.Direct,cancellation.Token, Configurations.Folder); report = snapshot;
+            cancellation.Dispose(); cancellation=null; stage.Text="Запись отчёта";
             folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XPC Diagnostic", Export.Name(report));
             await Task.Run(() => Export.Save(report, folder, true, true, true));
             progress.Value = 100; stage.Text = "100%   ·   Готово"; await Task.Delay(350);
         }
+        catch (OperationCanceledException) { report=prior; return; }
         catch (Exception e) { MessageBox.Show("Не удалось завершить сбор или сохранение. " + e.GetType().Name); }
-        finally { busy = false; online.IsChecked = false; ShowPage(0); }
+        finally { cancellation?.Dispose(); cancellation=null; busy = false; online.IsChecked = false; if (!closed) ShowPage(0); }
+        if (!closed && report != null) Completed(report);
     }
-    async void Save()
+    void Save() => SaveCopy(false);
+    async void SaveCopy(bool extended)
     {
         if (html.IsChecked != true && json.IsChecked != true) { MessageBox.Show("Выберите HTML или JSON в настройках."); return; }
         OpenFolderDialog dialog = new(); if (dialog.ShowDialog() != true) return;
         var r = report; bool h = html.IsChecked == true, j = json.IsChecked == true, z = zip.IsChecked == true;
-        var dest = Path.Combine(dialog.FolderName, Export.Name(r));
+        var dest = Path.Combine(dialog.FolderName, Export.Name(r) + (extended ? "_Expert" : ""));
         if (Directory.Exists(dest)) { MessageBox.Show("Папка уже существует. Выберите другую папку."); return; }
-        try { await Task.Run(() => Export.Save(r, dest, h, j, z)); Open(dest); } catch { MessageBox.Show("Ошибка записи отчёта."); }
+        try { await Task.Run(() => Export.Save(r, dest, h, j, z, extended)); Open(dest); } catch { MessageBox.Show("Ошибка записи отчёта."); }
     }
     void Record()
     {

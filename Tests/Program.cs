@@ -2,6 +2,26 @@ if (args.Contains("--portable")) { Portable.Check(); return; }
 if (args.Contains("--live")) { Dashboard.LiveChecks(); return; }
 int n = 0;
 void Assert(bool ok, string name) { if (!ok) throw new Exception(name); n++; }
+if (args.Contains("--github")) { Console.WriteLine((await Releases.Latest(true))?.Tag ?? "No newer version"); return; }
+await PreviewChecks.Run(Assert);
+await HistoryChecks.Run(Assert);
+if(args.Contains("--history"))
+{
+    var temp=Directory.CreateTempSubdirectory("XPC-Scan-");
+    for(int i=0;i<2;i++)
+    {
+        var scan=await Scan.Start(0,0,false,"","",new Progress<(int,string)>(),false,false,historyFolder:temp.FullName);
+        foreach(var r in scan.Data.Single(x=>x.Title==History.Coverage).Rows) {Console.WriteLine(string.Join(" | ",r.Values));Assert(r.S("Доступность")=="Доступен","Windows logs");}
+        Console.WriteLine(string.Join(" | ",scan.Data.Single(x=>x.Title==Incidents.Stats).Rows[0].Select(p=>p.Key+"="+p.Value)));
+        foreach(var bsod in scan.Data.Single(x=>x.Title=="BSOD").Rows) Console.WriteLine(bsod.S("BugCheck")+" "+bsod.S("Название")+" "+bsod.S("Связанные события"));
+        Console.WriteLine("BSOD "+scan.Data.Single(x=>x.Title=="BSOD").Rows.Count+" • changes "+scan.Data.Single(x=>x.Title==Configurations.Changes).Rows.Count);
+        Export.Save(scan,temp.FullName,true,true,false);
+        Assert(Configurations.Import(Path.Combine(temp.FullName,Export.Name(scan)+".json")).Key==Configurations.Capture(scan.Data,scan.Time).Key,"portable report");
+        Assert(Export.Html(scan).Contains(Incidents.Stats),"history HTML");
+        foreach(var ext in new[]{".json",".html"})File.Delete(Path.Combine(temp.FullName,Export.Name(scan)+ext));
+    }
+    File.Delete(Path.Combine(temp.FullName,"configurations.json"));temp.Delete();
+}
 if (args.Contains("--ram-check"))
 {
     var ramReading = args.Contains("--installed") ? await RamProbe.Capture() : RamProbe.Parse(File.ReadLines(args.Last()));
@@ -47,6 +67,30 @@ using (var view = map.CreateViewAccessor())
 }
 var whea = Analysis.Parse("<Event><EventData><Data Name='ValidBits'>0x4000</Data><Data Name='ErrorType'>2</Data></EventData></Event>", "System", "Microsoft-Windows-WHEA-Logger", 47, "WHEA", DateTime.Now, 3);
 Assert(whea.S("WHEA RAM").Contains("ECC"), "ECC event");
+Channel TestChannel(string name, string type, double? value) => Quality.Evaluate(new("SuperIO", type, "/io/0", name, value, "LHM", ""), "NCT6798", "Intel B760", DateTime.Now);
+foreach (var v in new[] { -2d, 9d }) Assert(TestChannel("Temperature #2", "Temperature", v).QualityStatus == Quality.Invalid, "floating temperature");
+var high = TestChannel("Vcore", "Voltage", 2.608);
+Assert(high.RawValue == 2.608 && high.Value == null && high.Available, "vcore");
+Assert(TestChannel("Fan #2", "Fan", 400).Role == "Неопознанный канал" && TestChannel("CPU_OPT", "Fan", 0).Value == 0, "fan mapping");
+Assert(Quality.Fan("CHA_FAN2", false) == "CHA FAN" && Quality.Fan("CPU FAN", false) == "CPU FAN" && Quality.Fan("AIO_PUMP", false) == "AIO PUMP", "headers");
+var groupsTest = Applications.Group([new() { ["PID"] = "1", ["Процесс"] = "app", ["Файл"] = "1", ["Private WS МиБ"] = "10" }, new() { ["PID"] = "2", ["Процесс"] = "app", ["Parent"] = "1", ["Private WS МиБ"] = "20" }, new() { ["PID"] = "3", ["Процесс"] = "app", ["Файл"] = "2", ["Private WS МиБ"] = "8" }]);
+Assert(groupsTest[0].N("Private WS МиБ") == 30 && groupsTest[0].N("Процессов") == 2 && groupsTest[1].N("Private WS МиБ") == 8, "group by path");
+Row fault = new() { ["Дата"] = "2026-01-01 10:00:00", ["Запись"] = "101", ["Приложение"] = "game", ["Исключение"] = "c0000005", ["Источник"] = "Application Error" };
+Assert(Insights.Events([fault, fault, new() { ["Дата"] = "2026-01-01 10:00:03", ["Запись"] = "102", ["Приложение"] = "game", ["Исключение"] = "c0000005", ["Источник"] = "Windows Error Reporting" }]).Count == 1, "WER correlation");
+var lowRam = new Row { ["RAM %"] = "98", ["Доступно ГиБ"] = "0.2", ["Лимит ГиБ"] = "16", ["Выделено ГиБ"] = "15.7" };
+var pressure = Insights.Pressure(Enumerable.Repeat(lowRam, 8).ToList());
+Assert(Insights.Pressure([lowRam]).S("Оценка") != pressure.S("Оценка") && Insights.Pressure([]).S("Оценка") == NA, "memory trend");
+Assert(Insights.Recommend([], pressure, []).Count == 0 && Insights.Recommend([new("RAM", "RAM", Status.Внимание, "98", "", "", "")], pressure, [])[0].S("Приоритет") == "Критическая проблема", "evidence");
+Assert(!Analysis.Problem(new() { ["Устройство"] = "VPN", ["Код"] = "22" }) && Devices.Classify(new() { ["Код"] = "45" }) == "Нет в системе", "disabled or absent");
+Assert(Network.Kind(System.Net.NetworkInformation.NetworkInterfaceType.Ethernet, "WireGuard VPN").Contains("VPN"), "VPN");
+Row jitter = new(); Network.Metrics(jitter, 3, [4, 9, 5], 0); Assert(jitter.N("Jitter мс") == 4.5, "jitter");
+var diskEvents = new List<Block> { new("Накопители", [new() { ["Диск"] = "0", ["Модель"] = "SSD" }]), new("Windows", [new() { ["Загрузка"] = "2026-02-01 10:00:00" }]), new("System", [new() { ["Дата"] = "2026-01-01 10:00:00", ["Категория"] = "Накопители", ["Номер диска в событии"] = "0", ["Код"] = "7" }, new() { ["Дата"] = "2026-02-01 11:00:00", ["Категория"] = "Накопители", ["Номер диска в событии"] = "0", ["Код"] = "153" }]) };
+Analysis.Prepare(diskEvents, new());
+Assert(!diskEvents[2].Rows[0].ContainsKey("Привязка") && diskEvents[2].Rows[1].S("Привязка").StartsWith("Кандидат"), "old disk number");
+Assert(Network.Kind(System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211, "Adapter") == "Wi-Fi" && Network.Kind(System.Net.NetworkInformation.NetworkInterfaceType.Tunnel, "Adapter") == "Системный туннель", "physical and tunnel");
+foreach (string vendor in new[] { "GpuNvidia", "GpuAmd", "GpuIntel" }) Assert(Quality.Evaluate(new(vendor, "Temperature", "/gpu/temp", "Core", 220, "LHM", ""), vendor, "", DateTime.Now).Value == null, "GPU range " + vendor);
+var zen = RamProbe.Parse(["Chipset", "Memory Type\tDDR5", "Memory Clock\t3000 MHz", "Memory Controller Clock\t3000 MHz", "tRCD_RD\t36 cycles", "tRDRDSCL\t4 clocks", "Memory SPD", "DIMM #\t1", "XMP\tyes, rev. 3.0", "EXPO\tyes, rev. 1.0", "XMP profile\tXMP-6000", "XMP #1\t30.0-36-36-76-112-n.a @ 3000 MHz (1.350 Volts)", "EXPO profile\tEXPO-6000", "EXPO #1\t30.0-36-36-76-112-n.a @ 3000 MHz (1.350 Volts)"]);
+Assert(zen.Profiles.Count == 2 && zen.Profiles[0].S("Профиль").Contains("3.0") && zen.Profiles[1].S("Профиль").Contains("1.0") && zen.Current.N("tRDRDSCL") == 4 && zen.Current.N("tRCDRD") == 36, "XMP/EXPO revisions and timings");
 var empty = Rules.Analyze([]);
 Assert(empty.All(f => f.Level == Status.Недоступно), "missing");
 Assert(empty.Select(x => x.Id).Distinct().Count() == empty.Count, "IDs");
@@ -63,7 +107,7 @@ List<Block> data = [
 Status Level(string id) => Rules.Analyze(data).Single(f => f.Id == id).Level;
 foreach (string key in new[] { "RAM", "DRV", "PAGE" }) Assert(Level(key) == Status.Внимание, key);
 Assert(Level("SPACE") == Status.Серьёзно, "space");
-Assert(Level("LOG-BSOD") == Status.Серьёзно, "bsod");
+Assert(Level("LOG-BSOD") == Status.Норма, "undated historical BSOD is not current");
 Assert(Level("SMART") == Status.Норма, "smart");
 Assert(Level("TEMP-CPU") != Status.Внимание, "spike");
 foreach (var sample in data[^1].Rows) sample["CPU °C"] = "100";
@@ -174,7 +218,7 @@ foreach (bool readable in new[] { false, true })
 List<Block> orphan = [new("BSOD", [new() { ["BugCheck"] = NA }]), new("System", [])];
 Analysis.Prepare(orphan, new()); Assert(orphan[0].Rows.Count == 0, "unreadable alone");
 Row Event(string code, string ts) => new() { ["Код"] = code, ["Дата"] = "2026-01-01 " + ts, ["Описание"] = code == "12" ? "Загрузка системы" : "Некорректное выключение" };
-Assert(Analysis.Correlate([Event("6008", "10:00:02"), Event("41", "10:00:05")]).Count == 1, "same restart");
+Assert(Analysis.Correlate([Event("12","10:00:00"),Event("6008", "10:00:02"), Event("41", "10:00:05")]).Count == 1, "same restart");
 Assert(Analysis.Correlate([Event("6008", "10:00:02"), Event("12", "10:00:04"), Event("41", "10:00:05")]).Count == 2, "different boots");
 Assert(Analysis.Correlate([Event("6008", "10:00:02"), Event("41", "10:00:04"), Event("41", "10:00:05")]).Count == 3, "ambiguous boots");
 Report demo = new("199", "Демонстрационные данные. Игра закрывается под нагрузкой.", "Пример • вылетают игры", 30, new DateTime(2026, 12, 25, 10, 30, 0), data, Rules.Analyze(data));
@@ -184,6 +228,9 @@ var diagnostic = Audit.Make("Open выполнен", [], [new("GpuNvidia", "Fan"
 Assert(diagnostic.SensorCount == 2 && diagnostic.AvailableCount == 1 && diagnostic.MissingCount == 1, "0 RPM vs null");
 Assert(diagnostic.Text().Contains("Win32 2") && diagnostic.Text().Contains("IntelMSR.IsLoaded = false"), "SCM running without interface");
 var captured = demo with { HardwareDiagnostics = diagnostic, DirectPolling = true };
+var suspicious = captured with { HardwareDiagnostics = diagnostic with { Sensors = [high] } };
+var compact = Export.ForExport(suspicious, false);
+Assert(compact.HardwareDiagnostics.AvailableCount == 1 && compact.HardwareDiagnostics.SuspiciousCount == 1 && !System.Text.Json.JsonSerializer.Serialize(compact).Contains("2.608") && Export.ForExport(suspicious, true).HardwareDiagnostics.Sensors[0].RawValue == 2.608, "two reports");
 var saved = System.Text.Json.JsonSerializer.SerializeToElement(captured);
 Assert(saved.GetProperty("HardwareDiagnostics").GetProperty("PawnIO").GetProperty("OpenError").GetInt32() == 2 && saved.GetProperty("DirectPolling").GetBoolean() && saved.TryGetProperty("FallbackSources", out _), "hardware JSON");
 Console.WriteLine($"Passed {n}");
@@ -207,14 +254,22 @@ if (args.Contains("--direct-opt-in"))
 if (args.Contains("--auto"))
 {
     var stages = new List<string>();
-    var r = await Scan.Start(0, 7, false, "", "", new Stages(stages), false, false, null, true);
+    if (args.Contains("--continuous")) await Hardware.Begin();
+    var r = await Scan.Start(0, 7, false, "", "", new Stages(stages), false, true, null, true);
+    if (args.Contains("--continuous")) { Assert(Hardware.Enabled, "continued after RAM scan"); Hardware.Close(); }
     var hw = r.HardwareDiagnostics;
     var frames = r.Data.Single(b => b.Title == "Датчики").Rows;
     var evidence = new List<string>{
     $"Admin={r.Administrator}; automatic={r.DirectPolling}; released={!Hardware.Enabled}; stages={stages.Distinct().Count()}",
     $"PawnIO {hw.PawnIO}; modules="+string.Join(",",hw.ModuleStatus),
-    $"Sensor count={hw.SensorCount}; valid={hw.AvailableCount}; errors="+string.Join(", ",hw.Errors)};
+    $"Sensor count={hw.SensorCount}; available={hw.AvailableCount}; errors="+string.Join(", ",hw.Errors)};
     foreach (var k in Sensors.Keys) evidence.Add($"{k}: {frames.MaxN(k)?.ToString("F2") ?? "null"}");
+    evidence.Add($"Reliable={hw.ReliableCount}, suspect={hw.SuspiciousCount}, missing={hw.MissingCount}");
+    evidence.AddRange(hw.Sensors.Where(c => c.SensorType == "Fan" || c.QualityStatus != Quality.Valid).Select(c => $"{c.SensorIdentifier} {c.Model} {c.Name} {c.RawValue} {c.Role} {c.QualityStatus} {c.Reason}"));
+    evidence.AddRange(r.Data.Where(b => b.Title is Applications.Title or Applications.Details or "Вентиляторы" or "Реестр устройств" or "Сетевые интерфейсы" or Insights.Timeline or Insights.Advice or "PawnIO").Select(b => $"{b.Title} {b.Rows.Count} {b.Error}"));
+    evidence.AddRange(r.Data.Where(b => b.Title == "ОЗУ • Текущие тайминги").SelectMany(b => b.Rows).Where(x => x.N("Значение") != null).Select(x => x.S("Параметр") + " " + x.S("Значение")));
+    foreach (var b in r.Data.Where(b => b.Title is "Подключения дисков" or "Датчики GPU" or "Телеметрия GPU" or "Приложения" or "Сетевые интерфейсы" or "Накопители")) evidence.Add(b.Title + " count=" + b.Rows.Count + " keys=" + string.Join(",", b.Rows.SelectMany(x => x.Keys).Distinct()));
+    foreach (var mode in new[] { false, true }) evidence.Add($"extended={mode} bytes=" + System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Export.ForExport(r, mode), new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }).Length);
     Console.WriteLine(string.Join("\n", evidence));
     if (args.Contains("--evidence")) File.WriteAllLines(Path.Combine(AppContext.BaseDirectory, "sensor-evidence.txt"), evidence);
     Assert(r.DirectPolling && !Hardware.Enabled && stages.Distinct().Count() == 10, "automation");
@@ -260,13 +315,14 @@ Thread ui = new(() =>
         Console.WriteLine($"24h synthetic • retained {retained} bytes • CPU {(proc.TotalProcessorTime - before).TotalMilliseconds} ms");
         Assert(retained < 24000000, "bounded history");
         var simulated = demo with { Data = [.. demo.Data] };
+        simulated.Data.Add(new(Applications.Title, [new() { ["Приложение"] = "app", ["Процессов"] = "1" }]));
         RamReport.Build(simulated.Data, RamProbe.Parse(["Chipset", "Memory Type\tDDR4", "Memory Frequency\t1600 MHz", "Memory SPD", "DIMM #\t1", "JEDEC #1\t16.0-18-18-36-74 @ 1600 MHz"]));
         foreach (bool expert in new[] { false, true })
             foreach (var snapshot in new Report[] { null, simulated })
             {
                 typeof(Dashboard).GetField("expert", flags).SetValue(window, expert);
                 typeof(Dashboard).GetField("report", flags).SetValue(window, snapshot);
-                for (int i = 0; i < 14; i++)
+                for (int i = 0; i < 19; i++)
                 {
                     show.Invoke(window, [i]);
                     var root = (System.Windows.FrameworkElement)((System.Windows.Controls.Viewbox)window.Content).Child;

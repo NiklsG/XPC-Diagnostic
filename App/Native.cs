@@ -100,7 +100,11 @@ static unsafe class Native
             fixed (byte* b = new byte[512])
             {
                 if (!h.IsInvalid && DeviceIoControl(h, 0x560000, null, 0, b, 512, out var n, 0) && n >= 32 && *(uint*)b == 1)
+                {
                     map[letter] = (*(uint*)(b + 8)).ToString();
+                    var device = new StringBuilder(512);
+                    if (QueryDosDevice(letter, device, 512) != 0) map[device.ToString()] = map[letter];
+                }
             }
         }
         return map;
@@ -126,7 +130,10 @@ static unsafe class Native
                 r.Put("Записано ТБ", *(ulong*)(log + 48) * 0.000000512);
                 r.Put("Нештатные отключения", *(ulong*)(log + 144));
                 r.Put("Записи журнала ошибок", *(ulong*)(log + 176));
-                r.Put("Минут перегрева", *(uint*)(log + 192));
+                r.Put("Минут выше порога предупреждения", *(uint*)(log + 192));
+                r.Put("Минут критической температуры", *(uint*)(log + 196));
+                r["Температурный флаг"] = Val((log[0] & 2) != 0);
+                if (log[5] <= 100) r.Put("До номинального ресурса %", 100 - log[5]);
                 r.Put("Включения", *(ulong*)(log + 112)); r.Put("Часы", *(ulong*)(log + 128)); r.Put("Ошибки носителя", *(ulong*)(log + 160));
                 rows.Add(r);
             }

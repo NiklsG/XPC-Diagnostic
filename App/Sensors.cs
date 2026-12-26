@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 static class Sensors
 {
-    public static readonly string[] Keys = ["CPU °C", "GPU °C", "CPU %", "GPU %", "RAM %", "VRAM МиБ", "CPU Вт", "GPU Вт", "GPU вентилятор %", "Диск °C", "CPU об/мин", "Hot Spot °C", "CPU МГц", "Ядра среднее °C", "Ядра максимум °C", "GPU память °C", "GPU об/мин", "Система об/мин", "RAM ГБ", "Доступно ГиБ", "Выделено ГиБ", "Лимит ГиБ", "Подкачка МиБ", "DRAM В"];
+    public static readonly string[] Keys = ["CPU °C", "GPU °C", "CPU %", "GPU %", "RAM %", "VRAM МиБ", "CPU Вт", "GPU Вт", "GPU вентилятор %", "Диск °C", "CPU об/мин", "Hot Spot °C", "CPU МГц", "Ядра среднее °C", "Ядра максимум °C", "GPU память °C", "GPU об/мин", "Система об/мин", "RAM ГБ", "Доступно ГиБ", "Выделено ГиБ", "Лимит ГиБ", "Подкачка МиБ", "DRAM В", "GPU МГц", "Память МГц", "GPU эффективная МГц", "GPU В"];
     [StructLayout(LayoutKind.Sequential)] struct Mem { public uint Size, Load; public ulong Total, Free, Page, Avail, Virtual, Remaining, Extended; }
     [DllImport("kernel32")] static extern bool GlobalMemoryStatusEx(ref Mem mem);
     [DllImport("kernel32")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
@@ -32,7 +32,7 @@ static class Sensors
     static Task<List<Row>> direct, disks, gpu, external;
     static Row lastDirect = new(), lastDisk = new(), lastGpu = new(), lastExternal = new();
     static readonly Dictionary<Task<List<Row>>, DateTime> started = new();
-    static void Update(ref Task<List<Row>> task, Func<List<Row>> read, ref Row cached)
+    static void Update(ref Task<List<Row>> task, Func<List<Row>> read, ref Row cached, bool enabled = true)
     {
         cached = new();
         if (task?.IsCompleted == true)
@@ -42,7 +42,7 @@ static class Sensors
             cached = fresh && task.IsCompletedSuccessfully ? task.Result.FirstOrDefault() ?? new() : new();
             _ = task.Exception; task = null;
         }
-        if (task == null)
+        if (task == null && enabled)
         {
             task = Task.Run(() => { var rows = read(); if (rows.Count > 0) rows[0]["Время источника"] = DateTime.Now.ToString("HH:mm:ss.fff"); return rows; }); started.Add(task, DateTime.UtcNow);
         }
@@ -55,6 +55,7 @@ static class Sensors
         foreach (var s in sensors)
         {
             var id = s.S("Identifier"); string device = id.Contains("cpu") ? "CPU" : id.Contains("gpu") ? "GPU" : "";
+            if (Quality.Evaluate(new(device == "" ? "SuperIO" : device, s.S("SensorType"), id, s.S("Name"), s.N("Value"), "WMI", ""), "WMI", "", DateTime.Now).Value == null) continue;
             RamLive.Channel(r, s.S("Name"), s.S("SensorType"), s.N("Value"), id);
             if (device == "") continue;
             var name = s.S("Name");
@@ -67,7 +68,7 @@ static class Sensors
                 "Load" when name == "GPU Core" => "GPU %",
                 "SmallData" when name == "GPU Memory Used" => "VRAM МиБ",
                 "Clock" when device == "GPU" => name + " МГц",
-                "Fan" => device + " об/мин",
+                "Fan" when device == "GPU" || Quality.Fan(name, false) == "CPU FAN" => device + " об/мин",
                 _ => null
             };
             if (key != null && s.N("Value") is double n) r.Put(key, Math.Max(n, r.N(key) ?? n));
@@ -114,10 +115,11 @@ static class Sensors
             {
                 double? temp = null;
                 try { temp = Inventory.Reliability().MaxN("°C"); } catch { }
+                if (temp is > 150) temp = null;
                 var origin = temp > 0 ? "Storage" : "NVMe SMART"; if (temp is null or <= 0) temp = Native.Nvme().MaxN("°C");
                 return [new Row { ["Диск °C"] = Val(temp), ["Источник диска"] = origin }];
             }, ref lastDisk);
-            Update(ref direct, () => [Hardware.Read()], ref lastDirect);
+            if (Hardware.Enabled || direct != null) Update(ref direct, () => [Hardware.Read()], ref lastDirect, Hardware.Enabled);
             Update(ref gpu, Gpu, ref lastGpu);
             Update(ref external, External, ref lastExternal);
             foreach (var (source, label) in new[] { (lastDisk, lastDisk.S("Источник диска")), (lastExternal, "WMI LibreHardwareMonitor"), (Hardware.Enabled ? lastDirect : new Row(), "LibreHardwareMonitorLib"), (lastGpu, lastGpu.ContainsKey("Источник VRAM") && lastGpu.S("Источник VRAM").Contains("Windows") ? "Windows GPU" : "NVML") })
@@ -126,7 +128,7 @@ static class Sensors
                 {
                     if (pair.Key == "CPU Вт" && source.N(pair.Key) <= 0 && r.N(pair.Key) > 0) continue;
                     r[pair.Key] = pair.Value;
-                    if (source.N(pair.Key) != null) { r["Источник • " + pair.Key] = label; r["Замер • " + pair.Key] = source.S("Время источника"); }
+                    if (!pair.Key.StartsWith("RPM • ") && source.N(pair.Key) != null) { r["Источник • " + pair.Key] = label; r["Замер • " + pair.Key] = source.S("Время источника"); }
                 }
             }
             Mem m = new() { Size = (uint)Marshal.SizeOf<Mem>() };
@@ -166,19 +168,37 @@ static class Nvidia
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Lib)] static extern int nvmlDeviceGetCurrPcieLinkGeneration(nint d, out uint g);
     [StructLayout(LayoutKind.Sequential)] struct Util { public uint gpu, mem; }
     [StructLayout(LayoutKind.Sequential)] struct Memory { public ulong total, free, used; }
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Lib)] static extern int nvmlDeviceGetMaxPcieLinkWidth(nint d, out uint value);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Lib)] static extern int nvmlDeviceGetMaxPcieLinkGeneration(nint d, out uint value);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Lib)] static extern int nvmlDeviceGetPowerManagementLimit(nint d, out uint value);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Lib)] static extern int nvmlDeviceGetTemperatureThreshold(nint d, int type, out uint value);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Lib)] static extern int nvmlDeviceGetCurrentClocksThrottleReasons(nint d, out ulong value);
     static readonly Lazy<bool> ready = new(() => nvmlInit_v2() == 0);
     public static bool Read(Row r)
     {
         if (!ready.Value || nvmlDeviceGetHandleByIndex_v2(0, out var d) != 0) return false;
-        if (nvmlDeviceGetTemperature(d, 0, out var t) == 0) r.Put("GPU °C", t);
-        if (nvmlDeviceGetUtilizationRates(d, out var u) == 0) r.Put("GPU %", u.gpu);
+        if (nvmlDeviceGetTemperature(d, 0, out var t) == 0 && t is > 0 and <= 150) r.Put("GPU °C", t);
+        if (nvmlDeviceGetUtilizationRates(d, out var u) == 0 && u.gpu <= 100) r.Put("GPU %", u.gpu);
         if (nvmlDeviceGetMemoryInfo(d, out var m) == 0) { r["Замер VRAM"] = DateTime.Now.ToString("HH:mm:ss"); r["Источник VRAM"] = "NVML • NVIDIA 0"; r.Put("Свободно VRAM МиБ", m.free / 1048576d); r.Put("VRAM МиБ", m.used / 1048576d); r.Put("Всего VRAM МиБ", m.total / 1048576d); }
-        if (nvmlDeviceGetFanSpeed(d, out var f) == 0) r.Put("GPU вентилятор %", f);
-        if (nvmlDeviceGetPowerUsage(d, out var p) == 0) r.Put("GPU Вт", p / 1000d);
+        if (nvmlDeviceGetFanSpeed(d, out var f) == 0 && f <= 100) r.Put("GPU вентилятор %", f);
+        if (nvmlDeviceGetPowerUsage(d, out var p) == 0 && p is > 0 and < 3000000) r.Put("GPU Вт", p / 1000d);
         if (nvmlDeviceGetClockInfo(d, 0, out var c) == 0) r.Put("GPU МГц", c);
         if (nvmlDeviceGetClockInfo(d, 2, out c) == 0) r.Put("Память МГц", c);
         if (nvmlDeviceGetCurrPcieLinkWidth(d, out var w) == 0) r.Put("PCIe x", w);
         if (nvmlDeviceGetCurrPcieLinkGeneration(d, out var g) == 0) r.Put("PCIe Gen", g);
+        void Optional(Action f) { try { f(); } catch (EntryPointNotFoundException) { } }
+        Optional(() => { if (nvmlDeviceGetMaxPcieLinkWidth(d, out var value) == 0) r.Put("PCIe максимум x", value); });
+        Optional(() => { if (nvmlDeviceGetMaxPcieLinkGeneration(d, out var value) == 0) r.Put("PCIe максимум Gen", value); });
+        Optional(() => { if (nvmlDeviceGetPowerManagementLimit(d, out var value) == 0) r.Put("Лимит GPU Вт", value / 1000d); });
+        Optional(() => { if (nvmlDeviceGetTemperatureThreshold(d, 1, out var value) == 0 && value is > 0 and < 150) r.Put("Порог замедления °C", value); });
+        Optional(() =>
+        {
+            if (nvmlDeviceGetCurrentClocksThrottleReasons(d, out var mask) == 0)
+            {
+                var flags = new[] { "Простой", "Настройка частоты", "Лимит мощности", "Аппаратное замедление", "Синхронизация", "Температура (ПО)", "Температура (аппаратно)", "Внешний сигнал питания", "Ограничение частоты дисплея" };
+                r["Причины ограничения GPU"] = mask == 0 ? "Нет активных флагов" : string.Join(", ", flags.Where((_, i) => (mask & (1UL << i)) != 0)) + " (0x" + mask.ToString("X") + ")";
+            }
+        });
         return true;
     }
 }

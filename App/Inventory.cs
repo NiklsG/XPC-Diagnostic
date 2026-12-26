@@ -75,7 +75,7 @@ static class Inventory
    new("Память",Ram),new("Плата",()=>Q("Win32_BaseBoard","Manufacturer=Производитель|Product=Модель|Version=Ревизия")),
    new("Windows",OS),new("Тома",Volumes),new("Накопители",Disks),
    new("Подкачка",()=>Q("Win32_PageFileUsage","AllocatedBaseSize=Размер МиБ|CurrentUsage=Занято МиБ|PeakUsage=Пик МиБ")),
-   new("Устройства",()=>Q("Win32_PnPEntity","Name=Устройство|ConfigManagerErrorCode=Код|HardwareID=Hardware ID|PNPClass=Класс",where:"Present=True AND ConfigManagerErrorCode<>0")),
+   new("Подключения дисков",Links.Drives),new("Устройства",Devices.Read),new("PawnIO",Devices.PawnStatus),new("Сетевые интерфейсы",Network.Activity),
    new("SMART",()=>Q("MSStorageDriver_FailurePredictStatus","PredictFailure=Прогноз отказа|Reason=Причина",@"root\wmi")),
    new("Ресурс дисков",Reliability),
    new("Телеметрия GPU",Sensors.Nvml),new("Счётчик видеопамяти",Sensors.GpuMemory),new("Датчики LibreHardwareMonitor",Sensors.External),
@@ -84,10 +84,11 @@ static class Inventory
    new("Сеть",()=>Q("MSFT_NetAdapter","InterfaceDescription=Адаптер|DriverVersion=Драйвер|MediaConnectState=Связь (1 подключено)|ReceiveLinkSpeed=Бит/с|NdisPhysicalMedium=Среда (9 Wi-Fi, 14 Ethernet)",@"root\StandardCimv2")),
    new("RAM • топ 10",()=>Processes("МиБ"))];
         jobs.Add(new("Слоты", () => Q("Win32_PhysicalMemoryArray", "MemoryDevices=Всего слотов|MemoryErrorCorrection=Код коррекции", where: "Use=3")));
+        jobs.Add(new("BIOS",()=>Q("Win32_BIOS","SMBIOSBIOSVersion=Версия|ReleaseDate=Дата")));
         if (quick) return jobs;
         jobs.AddRange([
 
-   new("BIOS",()=>Q("Win32_BIOS","SMBIOSBIOSVersion=Версия|ReleaseDate=Дата")),
+
    new("TPM",()=>Q("Win32_Tpm","SpecVersion=Версия|IsEnabled_InitialValue=Включён|IsActivated_InitialValue=Активен",@"root\cimv2\Security\MicrosoftTpm")),
    new("Разделы",()=>Q("Win32_DiskPartition","DiskIndex=Диск|Index=Раздел|Type=Тип|Size=Байт|BootPartition=Загрузочный")),
    new("Блок питания",()=>Q("Win32_PowerSupply","Name=Название|Model=Модель|TotalOutputPower=мВт")),
@@ -100,7 +101,6 @@ static class Inventory
    new("Обновления • 30 дней",Updates),
    new("Автозагрузка",()=>Q("Win32_StartupCommand","Name=Название")),
    new("ЦП • топ 10",()=>Processes("ЦП %")),
-   new("Драйверы",()=>Q("Win32_PnPSignedDriver","DeviceName=Устройство|DeviceClass=Класс|Manufacturer=Производитель|DriverVersion=Версия|DriverDate=Дата",where:"DeviceClass='DISPLAY' OR DeviceClass='NET' OR DeviceClass='MEDIA' OR DeviceClass='Bluetooth' OR DeviceClass='SYSTEM'")),
    new("Частоты Wi-Fi",WifiBand),new("IP • настройки",Network.Settings),new("Wi-Fi",Network.Wifi)
         ]);
         return jobs;

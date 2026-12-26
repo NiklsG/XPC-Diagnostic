@@ -104,6 +104,7 @@ static class Sources
         "Память" => [new("SMBIOS 17", () => RamFirmware.Read(false)), new("GlobalMemoryStatusEx • без разбивки по модулям", () => [Sensors.MemoryInfo()])],
         "Windows" => [new("Environment.OSVersion + GlobalMemoryStatusEx", Windows)],
         "Питание" => [new("Win32_PowerPlan", () => Q("Win32_PowerPlan", "ElementName=Схема", @"root\cimv2\power", "IsActive=True"))],
+        Applications.Title => [new("System.Diagnostics.Process • без Private WS", Applications.Fallback)],
         "RAM • топ 10" or "ЦП • топ 10" => [new("System.Diagnostics.Process", () => Processes(title.StartsWith("ЦП")))],
         "Драйверы" => [new("Win32_VideoController • только графика", () => Q("Win32_VideoController", "Name=Устройство|DriverVersion=Версия|DriverDate=Дата"))],
         _ => []

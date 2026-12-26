@@ -5,6 +5,41 @@ using System.Runtime.InteropServices;
 static class Network
 {
     static IEnumerable<NetworkInterface> Active() => NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback);
+    public static string Kind(NetworkInterfaceType type, string description)
+    {
+        if (Regex.IsMatch(description, "Bluetooth", RegexOptions.IgnoreCase)) return "Bluetooth";
+        if (Regex.IsMatch(description, @"(?i)vpn|wireguard|wintun|TAP-Windows|tailscale|openvpn|anyconnect|zerotier")) return "VPN • вероятно";
+        if (type == NetworkInterfaceType.Tunnel || Regex.IsMatch(description, "(?i)teredo|isatap|6to4")) return "Системный туннель";
+        if (Regex.IsMatch(description, @"(?i)virtual|hyper-v|vmware|vbox|miniport|loopback|docker")) return "Виртуальный";
+        return type switch { NetworkInterfaceType.Ethernet => "Ethernet", NetworkInterfaceType.Wireless80211 => "Wi-Fi", _ => type.ToString() };
+    }
+    public static List<Row> Activity()
+    {
+        var all = NetworkInterface.GetAllNetworkInterfaces().Where(n => n.NetworkInterfaceType != NetworkInterfaceType.Loopback).ToList();
+        bool found = GetBestInterface(BitConverter.ToUInt32(IPAddress.Parse("1.1.1.1").GetAddressBytes()), out var idx) == 0;
+        var samples = new List<(NetworkInterface nic, IPInterfaceStatistics stats, long tick)>();
+        foreach (var n in all) try { samples.Add((n, n.GetIPStatistics(), Environment.TickCount64)); } catch { }
+        Thread.Sleep(650); List<Row> rows = [];
+        foreach (var (n, first, stamp) in samples) try
+            {
+                var last = n.GetIPStatistics(); var sec = (Environment.TickCount64 - stamp) / 1000d;
+                var prop = n.GetIPProperties(); var active = n.OperationalStatus == OperationalStatus.Up;
+                var route = found && n.Supports(NetworkInterfaceComponent.IPv4) && prop.GetIPv4Properties()?.Index == idx;
+                var kind = Kind(n.NetworkInterfaceType, n.Description);
+                Row r = new() { ["Интерфейс"] = Clean(n.Description), ["Тип"] = kind, ["Активен"] = Val(active), ["Маршрут к 1.1.1.1"] = found ? Val(route) : NA, ["DNS настроен"] = Val(prop.DnsAddresses.Count > 0) };
+                if (kind is "Ethernet" or "Wi-Fi") r["Основной физический"] = route ? "Маршрут Windows" : active && prop.GatewayAddresses.Count > 0 ? "Кандидат • есть шлюз" : NA;
+                if (active && n.Speed > 0) r.Put("Канал Мбит/с", n.Speed / 1e6);
+                if (sec > 0 && active && last.BytesReceived >= first.BytesReceived && last.BytesSent >= first.BytesSent)
+                {
+                    r.Put("Приём Мбит/с", (last.BytesReceived - first.BytesReceived) * 8e-6 / sec);
+                    r.Put("Передача Мбит/с", (last.BytesSent - first.BytesSent) * 8e-6 / sec);
+                }
+                r.Put("Ошибки приёма", last.IncomingPacketsWithErrors); r.Put("Ошибки передачи", last.OutgoingPacketsWithErrors);
+                rows.Add(r);
+            }
+            catch { }
+        return rows;
+    }
     public static List<Row> Settings() => Active().Select(n =>
     {
         var p = n.GetIPProperties();
@@ -18,6 +53,7 @@ static class Network
         r["Статус"] = errors > 0 ? "Ошибка измерения" : sent == 0 ? "Проверка не выполнялась" : times.Count == 0 ? "Нет ответов ICMP" : "Успешное измерение";
         r["Потери %"] = null; r["Среднее мс"] = null;
         if (sent > 0) r.Put("Потери %", 100.0 * (sent - times.Count) / sent);
+        if (times.Count > 1) r.Put("Jitter мс", times.Skip(1).Select((v, i) => Math.Abs(v - times[i])).Average());
         if (times.Count > 0)
         {
             if (times.All(t => t == 0)) r["Задержка"] = "Менее 1 мс по таймеру ICMP";
