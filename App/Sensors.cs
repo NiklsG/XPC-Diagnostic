@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 static class Sensors
 {
-    public static readonly string[] Keys = ["CPU °C", "GPU °C", "CPU %", "GPU %", "RAM %", "VRAM МиБ", "CPU Вт", "GPU Вт", "GPU вентилятор %", "Диск °C", "CPU об/мин", "Hot Spot °C", "CPU МГц", "Ядра среднее °C", "Ядра максимум °C", "GPU память °C", "GPU об/мин", "Система об/мин"];
+    public static readonly string[] Keys = ["CPU °C", "GPU °C", "CPU %", "GPU %", "RAM %", "VRAM МиБ", "CPU Вт", "GPU Вт", "GPU вентилятор %", "Диск °C", "CPU об/мин", "Hot Spot °C", "CPU МГц", "Ядра среднее °C", "Ядра максимум °C", "GPU память °C", "GPU об/мин", "Система об/мин", "RAM ГБ", "Доступно ГиБ", "Выделено ГиБ", "Лимит ГиБ", "Подкачка МиБ", "DRAM В"];
     [StructLayout(LayoutKind.Sequential)] struct Mem { public uint Size, Load; public ulong Total, Free, Page, Avail, Virtual, Remaining, Extended; }
     [DllImport("kernel32")] static extern bool GlobalMemoryStatusEx(ref Mem mem);
     [DllImport("kernel32")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
@@ -55,6 +55,7 @@ static class Sensors
         foreach (var s in sensors)
         {
             var id = s.S("Identifier"); string device = id.Contains("cpu") ? "CPU" : id.Contains("gpu") ? "GPU" : "";
+            RamLive.Channel(r, s.S("Name"), s.S("SensorType"), s.N("Value"), id);
             if (device == "") continue;
             var name = s.S("Name");
             string key = s.S("SensorType") switch
@@ -129,7 +130,10 @@ static class Sensors
                 }
             }
             Mem m = new() { Size = (uint)Marshal.SizeOf<Mem>() };
-            if (GlobalMemoryStatusEx(ref m) && m.Total > 0) { r.Put("RAM %", 100.0 * (m.Total - m.Free) / m.Total); r.Put("RAM ГБ", (m.Total - m.Free) / 1073741824d); r.Put("Всего RAM ГБ", m.Total / 1073741824d); }
+            if (GlobalMemoryStatusEx(ref m) && m.Total > 0) { r.Put("Доступно ГиБ", m.Free / 1073741824d); r.Put("RAM %", 100.0 * (m.Total - m.Free) / m.Total); r.Put("RAM ГБ", (m.Total - m.Free) / 1073741824d); r.Put("Всего RAM ГБ", m.Total / 1073741824d); }
+            try { RamLive.Read(r); } catch { r["Статус commit"] = "Ошибка считывания"; }
+
+            foreach (var k in new[] { "RAM ГБ", "Доступно ГиБ", "Выделено ГиБ", "Лимит ГиБ", "Подкачка МиБ" }) if (r.N(k) != null) r["Источник • " + k] = k switch { "RAM ГБ" or "Доступно ГиБ" => "GlobalMemoryStatusEx", "Подкачка МиБ" => "EnumPageFiles", _ => "GetPerformanceInfo" };
             if (GetSystemTimes(out var idle, out var kernel, out var user))
             {
                 long total = kernel + user;

@@ -26,8 +26,8 @@ static class Rules
              $"Пик за замер. Ориентир {limit} °C, при малой нагрузке ЦП/ГП на 10 °C ниже. Подряд выше порога: {longest}",
              "Нагрузка, вентиляция или кривая вентиляторов", "Сверить предел конкретной модели и повторить длительный замер под нагрузкой");
         }
-        var ram = Get("Память")?.Where(r => r.ContainsKey("Слот")).ToList(); var used = Get("Windows")?.MaxN("Занято %");
-        Check("RAM", "Занято RAM, %", used, used >= 90, "Порог 90 %", "Нагрузка или утечка", "Сравнить рабочие наборы процессов");
+        var ram = Get("Память")?.Where(r => r.ContainsKey("Слот")).ToList(); var used = Get("Датчики")?.MaxN("RAM %") ?? Get("Windows")?.MaxN("Занято %");
+        Check("RAM", "Занято RAM, %", used, used >= 90, "Порог 90 %", "Нагрузка или утечка", "Сравнить рабочие наборы процессов", used >= 97);
         var total = Get("Windows")?.MaxN("Всего ГиБ"); var top = Get("RAM • топ 10")?.MaxN("МиБ");
         Check("PROC", "Крупный процесс, МиБ", total > 0 ? top : null, top > total * 512, "Один процесс занимает более половины RAM", "Игра или фоновая задача", "Проверить назначение процесса и динамику памяти");
         Check("DIMM", "Модулей RAM", ram?.Count > 0 ? ram.Count : null, false, "Число модулей не определяет режим каналов", "Конфигурация сборки", "Сверить с заказом и схемой слотов");
@@ -56,6 +56,11 @@ static class Rules
         Check("DRV", "Нет драйвера", missing, missing > 0, "Код 28", "Драйвер не установлен", "Сверить Hardware ID с сайтом производителя");
         var loss = Get("Проверка сети")?.MaxN("Потери %");
         Check("NET", "Потери ICMP, %", loss, loss > 0, "Короткая серия запросов", "Фильтрация ICMP или нестабильная связь", "Повторить по кабелю и сравнить со шлюзом");
+        foreach (var a in Get(RamReport.Prefix + RamReport.Alerts) ?? [])
+        {
+            if (a.S("Параметр") == "Сведения" || a.S("Источник") is "GlobalMemoryStatusEx" or "WHEA-Logger" or "BugCheck") continue;
+            result.Add(new("MEM-" + result.Count, "Оперативная память", a.S("Параметр") == "Ошибка" ? Status.Серьёзно : Status.Внимание, a.S("Значение"), a.S("Источник"), "Проверьте конфигурацию и нагрузку", "Откройте раздел «Оперативная память»"));
+        }
         return result.OrderByDescending(x => x.Level).ToList();
     }
 }

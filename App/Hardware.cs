@@ -79,6 +79,7 @@ static class Hardware
                         if (cpu && intel == "Модуль недоступен" && s.SensorType is SensorType.Power or SensorType.Clock or SensorType.Temperature)
                             why = (why == "" ? "" : why + " • ") + "IntelMSR недоступен";
                         all.Add(new(type, s.SensorType.ToString(), Clean(s.Identifier.ToString()), Clean(s.Name), why == "" ? reading : null, "LibreHardwareMonitorLib", why));
+                        RamLive.Channel(r, s.Name, s.SensorType.ToString(), reading, s.Identifier.ToString());
                         if (reading is not double v) continue;
                         if (package && v <= 0) { if (v == 0) r["Нулевой ответ CPU"] = "Да"; continue; }
                         if (why != "") continue;
@@ -122,6 +123,10 @@ static class Hardware
     public static string Missing(string key)
     {
         if (key == "CPU Вт" && PowerReason != "") return PowerReason + (State.ModuleStatus.GetValueOrDefault("IntelMSR") == "Модуль недоступен" ? " • IntelMSR недоступен" : "");
+        if (key is "Доступно ГиБ" or "RAM ГБ") return "GlobalMemoryStatusEx • нет замера";
+        if (key is "Выделено ГиБ" or "Лимит ГиБ") return "GetPerformanceInfo • нет замера";
+        if (key == "Подкачка МиБ") return "EnumPageFiles • нет замера";
+        if (key == "DRAM В") return "Нет показания напряжения DRAM в HWiNFO или LibreHardwareMonitor";
         if (key == "Диск °C") return "Storage и NVMe не вернули температуру";
         if (key == "VRAM МиБ") return "Нет замера NVML, GPUAdapterMemory или WMI";
         if (key is "CPU %" or "RAM %") return "Нет завершённого замера Windows API";

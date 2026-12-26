@@ -26,6 +26,12 @@ static class Analysis
             ["Статус"] = level switch { 1 => "Критично", 2 => "Ошибка", 3 => "Внимание", _ => "Сведения" },
             ["Категория"] = title switch { "Видеодрайвер" => "Драйверы", "Дисковая подсистема" => "Накопители", "BSOD" => "Синие экраны", "Некорректное выключение" => "Выключения", "Зависание" => "Зависания", _ => log == "Application" ? "Приложения" : "Оборудование" }
         };
+        if (provider == "Microsoft-Windows-WHEA-Logger" && id is 46 or 47)
+        {
+            var bits = Field("ValidBits");
+            var valid = bits.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? ulong.TryParse(bits[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var mask) : ulong.TryParse(bits, out mask);
+            r["WHEA RAM"] = (valid && (mask & 0x4000) != 0 ? Field("ErrorType") : "") switch { "2" => "Однобитовая ошибка ECC", "3" => "Многобитовая ошибка ECC", _ => id == 47 ? "Исправленная ошибка памяти" : "Аппаратная ошибка памяти" };
+        }
         if (log == "Application")
         {
             bool wer = provider == "Windows Error Reporting", hang = id == 1002;

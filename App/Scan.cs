@@ -9,6 +9,7 @@ static class Scan
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             progress.Report((1, "Определение комплектующих"));
+            RamProbeResult ramProbe = new();
             var jobs = Inventory.Jobs(mode == 0);
             if (!startup) jobs.RemoveAll(j => j.Title == "Автозагрузка");
             jobs.Add(new("System", () => History.Events("System", days)));
@@ -38,6 +39,8 @@ static class Scan
                 var elapsed = System.Diagnostics.Stopwatch.StartNew();
                 if (step == 1)
                 {
+                    if (automatic && !Hardware.Enabled) try { ramProbe = await RamProbe.Capture(); } catch (Exception ex) { ramProbe.State = "Ошибка считывания • " + Audit.Error(ex); }
+                    else if (Hardware.Enabled) ramProbe.State = "Нет доступа • активен ручной опрос";
                     if (automatic) await Hardware.Begin();
                     timer = (monitoring ?? owned).Capture(length);
                 }
@@ -63,7 +66,8 @@ static class Scan
             list.Add(new("Нет показаний", missing.Select(p => new Row { ["Датчик"] = p.Key, ["Причина"] = p.Value }).ToList()));
             foreach (var b in list.Where(b => b.Title is "Счётчик видеопамяти" or "Телеметрия GPU" or "Датчики LibreHardwareMonitor"))
                 foreach (var row in b.Rows) { row["Время"] = b.CollectedAt.ToString("HH:mm:ss"); row.TryAdd("Источник", b.Provenance.S("Использован источник")); }
-            list.Add(new("Ограничения", [new Row { ["Не определяются"] = "XMP, EXPO, тайминги, каналы, троттлинг. Паспортные частоты только для i5-14600KF. HDR — только через Advanced Color Info 2", ["Датчики"] = "NVML — первая NVIDIA. Дополнительные показания зависят от LibreHardwareMonitorLib или WMI. По дискам указан максимум.", ["Журналы"] = "До 2000 событий на источник и 100 локальных дампов. Сбои игр определяются по ограниченному списку имён." }]));
+            list.Add(new("Ограничения", [new Row { ["Не определяются"] = "Выбор профиля в BIOS, троттлинг. Паспортные частоты только для i5-14600KF. HDR — только через Advanced Color Info 2", ["Датчики"] = "NVML — первая NVIDIA. Дополнительные показания зависят от LibreHardwareMonitorLib или WMI. По дискам указан максимум.", ["Журналы"] = "До 2000 событий на источник и 100 локальных дампов. Сбои игр определяются по ограниченному списку имён." }]));
+            try { RamReport.Build(list, ramProbe); } catch (Exception ex) { list.Add(new("ОЗУ • Ошибка считывания", [], Audit.Error(ex))); }
             var snap = Hardware.State;
             if (snap.PawnIO is { } driver) list.Add(new("Аппаратный мониторинг", [new(){
             ["Библиотека"]=snap.Library,["Инициализация"]=snap.Initialization,["Версия PawnIO"]=driver.Version,

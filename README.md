@@ -7,6 +7,8 @@
 
 **[Скачать portable EXE](https://github.com/NiklsG/XPC-Diagnostic/releases/latest/download/XPC-Diagnostic-win-x64.exe)** · [Руководство](GUIDE.md) · [Что изменилось](CHANGELOG.md) · [Зависимости](DEPENDENCIES.md)
 
+В версии 1.2.0 доступен [расширенный раздел оперативной памяти](MEMORY.md). Чтение таймингов и SPD на проверенной конфигурации требует установленной CPU-Z 2.18 x64 и прав администратора. Доступность датчиков зависит от оборудования и драйверов.
+
 ## Первая проверка
 
 1. Скачайте EXE из раздела [Releases](https://github.com/NiklsG/XPC-Diagnostic/releases). Установка приложения и отдельная среда .NET не требуются.

@@ -4,9 +4,12 @@ static class Inventory
     [DllImport("kernel32.dll")] static extern bool GetFirmwareType(out int type);
     static List<Row> Ram()
     {
-        var rows = Q("Win32_PhysicalMemory", "DeviceLocator=Слот|Manufacturer=Производитель|PartNumber=Артикул|Capacity|SMBIOSMemoryType=Тип|ConfiguredClockSpeed=Настроено MT/s|Speed=SMBIOS MT/s|ConfiguredVoltage=мВ");
+        var rows = Q("Win32_PhysicalMemory", "DeviceLocator=Слот|Manufacturer=Производитель|PartNumber=Артикул|Capacity|SMBIOSMemoryType=Тип|ConfiguredClockSpeed=Настроено MT/s|Speed=SMBIOS MT/s|ConfiguredVoltage=мВ|BankLabel=Банк|DataWidth=Ширина данных|TotalWidth=Полная ширина|Attributes=Ранг|SerialNumber=SN");
         foreach (var r in rows)
         {
+            if (r.Remove("SN", out var serial) && serial != NA && !Regex.IsMatch(serial, "(?i)^(0+|F+|unknown|none|default string)$")) r.Serial = serial;
+            if (r.N("Ранг") is double attr) r["Ранг"] = ((int)attr & 15).ToString();
+            foreach (var k in new[] { "SMBIOS MT/s", "Настроено MT/s", "Ширина данных", "Полная ширина", "Ранг" }) if (r.N(k) is 0 or 65535) r[k] = NA;
             r.Scale("Capacity", "ГиБ", 1073741824);
             r["Тип"] = r.S("Тип") switch { "24" => "DDR3", "26" => "DDR4", "34" => "DDR5", "30" => "LPDDR4", "35" => "LPDDR5", _ => NA };
             if (r.S("мВ") == "0") r["мВ"] = NA;
@@ -80,9 +83,10 @@ static class Inventory
    new("Профили сети",()=>Q("MSFT_NetConnectionProfile","NetworkCategory=Категория (0 общедоступная, 1 частная, 2 домен)|IPv4Connectivity=Связь IPv4|IPv6Connectivity=Связь IPv6",@"root\StandardCimv2")),
    new("Сеть",()=>Q("MSFT_NetAdapter","InterfaceDescription=Адаптер|DriverVersion=Драйвер|MediaConnectState=Связь (1 подключено)|ReceiveLinkSpeed=Бит/с|NdisPhysicalMedium=Среда (9 Wi-Fi, 14 Ethernet)",@"root\StandardCimv2")),
    new("RAM • топ 10",()=>Processes("МиБ"))];
+        jobs.Add(new("Слоты", () => Q("Win32_PhysicalMemoryArray", "MemoryDevices=Всего слотов|MemoryErrorCorrection=Код коррекции", where: "Use=3")));
         if (quick) return jobs;
         jobs.AddRange([
-         new("Слоты",()=>Q("Win32_PhysicalMemoryArray","MemoryDevices=Всего слотов",where:"Use=3")),
+
    new("BIOS",()=>Q("Win32_BIOS","SMBIOSBIOSVersion=Версия|ReleaseDate=Дата")),
    new("TPM",()=>Q("Win32_Tpm","SpecVersion=Версия|IsEnabled_InitialValue=Включён|IsActivated_InitialValue=Активен",@"root\cimv2\Security\MicrosoftTpm")),
    new("Разделы",()=>Q("Win32_DiskPartition","DiskIndex=Диск|Index=Раздел|Type=Тип|Size=Байт|BootPartition=Загрузочный")),

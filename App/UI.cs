@@ -14,7 +14,7 @@ partial class Dashboard : Window
 {
     const string bg = "#090B10", panel = "#151823", accent = "#8B5CF6", muted = "#94A3B8", green = "#22C55E", amber = "#F59E0B", red = "#EF4444";
     static Brush B(string color) => new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
-    static readonly string[] pages = ["Обзор", "Комплектующие", "Мониторинг", "Диагностика", "Ошибки Windows", "Драйверы", "Сеть", "Отчёты", "Настройки", "Компоненты Windows", "Синие экраны", "Накопители", "Отладка датчиков"];
+    static readonly string[] pages = ["Обзор", "Комплектующие", "Мониторинг", "Диагностика", "Ошибки Windows", "Драйверы", "Сеть", "Отчёты", "Настройки", "Компоненты Windows", "Синие экраны", "Накопители", "Отладка датчиков", "Оперативная память"];
     readonly StackPanel menu = new(), body = new();
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     readonly TextBox order = Input("Номер заказа", 32), comment = Input("Описание проблемы", 700);
@@ -90,8 +90,8 @@ partial class Dashboard : Window
     void ShowPage(int index)
     {
         tiles.Clear(); directStatus = null; summaryGrid = null; page = index; menu.Children.Clear(); charts.Clear(); status.Text = busy ? "●  Идёт проверка" : report == null ? "●  Готов к проверке" : "●  Проверка завершена";
-        string icons = "\uE80F\uE950\uE9D9\uE9D5\uE7BA\uE964\uE774\uE8A5\uE713\uE9D9\uE7F4\uEDA2\uE9D9";
-        foreach (int i in expert ? new[] { 0, 1, 2, 3, 4, 10, 5, 11, 6, 9, 12, 7, 8 } : new[] { 0 })
+        string icons = "\uE80F\uE950\uE9D9\uE9D5\uE7BA\uE964\uE774\uE8A5\uE713\uE9D9\uE7F4\uEDA2\uE9D9\uE964";
+        foreach (int i in expert ? new[] { 0, 1, 13, 2, 3, 4, 10, 5, 11, 6, 9, 12, 7, 8 } : new[] { 0 })
         {
             if (expert && i is 0 or 3 or 9) { var h = Label(i == 0 ? "ОСНОВНОЕ" : i == 3 ? "ДИАГНОСТИКА" : "СИСТЕМА", 11, muted, true); h.Margin = new(10, 7, 0, 1); menu.Children.Add(h); }
             int n = i; var button = Btn("", () => ShowPage(n), index == i);
@@ -105,6 +105,7 @@ partial class Dashboard : Window
         body.BeginAnimation(OpacityProperty, new DoubleAnimation(.25, 1, TimeSpan.FromMilliseconds(220)));
         void Add(UIElement el) => body.Children.Add(el);
         if (expert) { Add(Label(index == 9 ? Sources.Title : pages[index], 30, "#FFFFFF", true)); Add(new Border { Height = 16 }); }
+        if (index == 13) { MemoryPage(); return; }
         if (index == 12) { DebugPage(); return; }
         if (index == 2) { Monitoring(); return; }
         if (index == 9)
@@ -139,7 +140,7 @@ partial class Dashboard : Window
         }
         if (!busy && index is 0 or 3 or 6)
         {
-            Add(Card(Label("При запуске программа соберёт характеристики компьютера, температуры, показатели оборудования и системные ошибки. Отчёт останется на вашем ПК", 14, muted), Line(mode, period, Launch()),
+            Add(Card(Label("При запуске программа соберёт характеристики компьютера, температуры, показатели оборудования и системные ошибки. Отчёт останется на вашем ПК" + (RamProbe.Installed ? " Для проверки памяти используется установленный CPU-Z." : ""), 14, muted), Line(mode, period, Launch()),
              Label("Номер заказа   ·   необязательно", 13, muted), order, Label("Описание проблемы   ·   без личных данных и паролей", 13, muted), comment,
              Label("В отчёт могут войти имена программ и коды сбоев. Данные не отправляются автоматически.", 13, muted),
              online));
@@ -178,7 +179,7 @@ partial class Dashboard : Window
     {
         if (busy || switching) return;
         int m = mode.SelectedIndex, days = new[] { 7, 14, 30, 90 }[period.SelectedIndex];
-        if (!Analysis.Admin && csv == null && !Audit.Driver().Contains("не найдена"))
+        if (!Analysis.Admin && csv == null && (RamProbe.Installed || !Audit.Driver().Contains("не найдена")))
         {
             busy = true;
             if (await Elevate(true)) return;

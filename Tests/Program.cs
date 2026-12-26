@@ -2,6 +2,51 @@ if (args.Contains("--portable")) { Portable.Check(); return; }
 if (args.Contains("--live")) { Dashboard.LiveChecks(); return; }
 int n = 0;
 void Assert(bool ok, string name) { if (!ok) throw new Exception(name); n++; }
+if (args.Contains("--ram-check"))
+{
+    var ramReading = args.Contains("--installed") ? await RamProbe.Capture() : RamProbe.Parse(File.ReadLines(args.Last()));
+    List<Block> blocks = [];
+    foreach (var job in Inventory.Jobs(true).Where(j => j.Title is "Память" or "Слоты" or "Процессор")) blocks.Add(await Run(job));
+    blocks.Add(new("Датчики", [await Sensors.Sample()]));
+    RamReport.Build(blocks, ramReading);
+    var nativeRam = RamFirmware.Read(false);
+    var nativeSlots = RamFirmware.Read(true);
+    Console.WriteLine($"SMBIOS 17: {nativeRam.Count} modules, {nativeRam.Sum(r => r.N("ГиБ"))} GiB, ranks {nativeRam.FirstOrDefault()?.S("Ранг")}, slots {nativeSlots.Sum(r => r.N("Всего слотов"))}");
+    Console.WriteLine("Rated rows " + ramReading.Profiles.Count(r => r.S("Режим") == "Паспортный"));
+    var log = new List<string> { ramReading.State, "profiles " + ramReading.Profiles.Count };
+    foreach (var b in blocks.Where(b => b.Title.StartsWith(RamReport.Prefix) && b.Title != RamReport.Prefix + RamReport.Profiles))
+        foreach (var r in b.Rows) log.Add(r.S("Параметр") + " = " + r.S("Значение") + " • " + r.S("Статус"));
+    Console.WriteLine(string.Join("\n", log));
+    if (args.Contains("--installed")) File.WriteAllLines(Path.Combine(AppContext.BaseDirectory, "ram-check.txt"), log);
+    Assert(ramReading.Profiles.Count > 0 && ramReading.Current.N("tCL") > 0, "CPU-Z");
+    return;
+}
+foreach (var (kind, cpu, profile, count) in new[] { ("DDR3", "Intel", "JEDEC", 1), ("DDR4", "Intel", "XMP", 2), ("DDR5", "AMD", "EXPO", 4), ("DDR5", "Intel", "XMP", 2) })
+{
+    var z = RamProbe.Parse(["Chipset", "Memory Type\t" + kind, "Channels\tDual", "Memory Frequency\t1600 MHz", "CAS# latency (CL)\t16.0", "RAS# to CAS# delay (tRCD)\t18", "RAS# Precharge (tRP)\t18", "Cycle Time (tRAS)\t36", "Bank Cycle Time (tRC)\t74", "Memory SPD", "DIMM #\t1", profile + " #1\t16.0-18-18-36-74-n.a @ 1600 MHz (1.350 Volts)"]);
+    var p = z.Profiles.Single();
+    Assert(RamReport.Match(z.Current, p).StartsWith("Совпадают") && p.N("В") == 1.35, "profile " + kind);
+    z.Current["MCLK"] = "1200";
+    Assert(RamReport.Match(z.Current, p).StartsWith("Отличается"), "different");
+    z.Current.Remove("MCLK");
+    Assert(RamReport.Match(z.Current, p) == NA, "missing MCLK");
+    List<Block> sample = [new("Память", Enumerable.Range(0, count).Select(i => new Row { Serial = "PRIVATE_TEST", ["Тип"] = kind, ["Слот"] = "A" + i }).ToList()), new("Процессор", [new() { ["Модель"] = cpu }]), new("Слоты", [new() { ["Всего слотов"] = "4" }]), new("Датчики", [new() { ["Лимит ГиБ"] = "10", ["Выделено ГиБ"] = "9.8" }])];
+    RamReport.Build(sample, z);
+    Assert(sample.Single(b => b.Title.EndsWith(RamReport.General)).Rows.Single(r => r.S("Параметр") == "Свободно").N("Значение") == 4 - count, "slots");
+    Assert(!System.Text.Json.JsonSerializer.Serialize(sample).Contains("PRIVATE_TEST") && Rules.Analyze(sample).Any(x => x.Title == "Оперативная память"), "privacy and commit");
+}
+using (var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew(null, 2048))
+using (var view = map.CreateViewAccessor())
+{
+    view.Write(0, 0x53695748); view.Write(4, 2); view.Write(12, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+    view.Write(20, 48); view.Write(24, 264); view.Write(28, 1); view.Write(32, 312); view.Write(36, 316); view.Write(40, 1);
+    void WriteText(int pos, string s) { var bytes = Encoding.Latin1.GetBytes(s); view.WriteArray(pos, bytes, 0, bytes.Length); }
+    WriteText(56, "CPU Memory Timings"); WriteText(324, "tRFC2"); view.Write(596, 312d);
+    Row row = new(); RamLive.ReadMap(view, row); Assert(row.N("tRFC2 тактов") == 312, "hwinfo timing");
+    view.Write(12, 1L); row.Clear(); RamLive.ReadMap(view, row); Assert(row.N("tRFC2 тактов") == null, "reject stale");
+}
+var whea = Analysis.Parse("<Event><EventData><Data Name='ValidBits'>0x4000</Data><Data Name='ErrorType'>2</Data></EventData></Event>", "System", "Microsoft-Windows-WHEA-Logger", 47, "WHEA", DateTime.Now, 3);
+Assert(whea.S("WHEA RAM").Contains("ECC"), "ECC event");
 var empty = Rules.Analyze([]);
 Assert(empty.All(f => f.Level == Status.Недоступно), "missing");
 Assert(empty.Select(x => x.Id).Distinct().Count() == empty.Count, "IDs");
@@ -177,6 +222,10 @@ if (args.Contains("--auto"))
 if (args.Contains("--smoke"))
 {
     var result = await Scan.Start(1, 30, false, "", "", new Progress<(int, string)>(), false, false);
+    Assert(result.Data.Count(b => b.Title.StartsWith(RamReport.Prefix)) == 7, "RAM sections");
+    Assert(result.Data.Single(b => b.Title == RamReport.Prefix + RamReport.Monitor).Rows.Any(x => x.S("Параметр") == "Лимит" && x.N("Значение") > 0), "commit limit");
+    Assert(Export.Html(result).Contains("ОЗУ • Общая информация"), "RAM HTML");
+    Assert(!result.Data.Where(b => b.Title == "Память").SelectMany(b => b.Rows).Any(r => r.ContainsKey("SN")), "serial redaction");
     Assert(!result.Data.Any(b => b.Title == "Автозагрузка" || b.Rows.Any(r => r.ContainsKey("Процесс"))), "privacy");
     foreach (var row in result.Data.Single(b => b.Title == Sources.Title).Rows.Where(x => x["Результат"] == "Резервный источник" || x["Раздел"] == "Сеть")) Console.WriteLine(string.Join(" | ", row.Values));
     Console.WriteLine("BSOD count=" + result.Checks.Single(f => f.Id == "LOG-BSOD").Value + " admin=" + result.Administrator + " standalone dumps=" + result.Data.Count(b => b.Title == "Непривязанный дамп"));
@@ -210,12 +259,14 @@ Thread ui = new(() =>
         var retained = GC.GetTotalMemory(true) - begin;
         Console.WriteLine($"24h synthetic • retained {retained} bytes • CPU {(proc.TotalProcessorTime - before).TotalMilliseconds} ms");
         Assert(retained < 24000000, "bounded history");
+        var simulated = demo with { Data = [.. demo.Data] };
+        RamReport.Build(simulated.Data, RamProbe.Parse(["Chipset", "Memory Type\tDDR4", "Memory Frequency\t1600 MHz", "Memory SPD", "DIMM #\t1", "JEDEC #1\t16.0-18-18-36-74 @ 1600 MHz"]));
         foreach (bool expert in new[] { false, true })
-            foreach (var snapshot in new Report[] { null, demo })
+            foreach (var snapshot in new Report[] { null, simulated })
             {
                 typeof(Dashboard).GetField("expert", flags).SetValue(window, expert);
                 typeof(Dashboard).GetField("report", flags).SetValue(window, snapshot);
-                for (int i = 0; i < 13; i++)
+                for (int i = 0; i < 14; i++)
                 {
                     show.Invoke(window, [i]);
                     var root = (System.Windows.FrameworkElement)((System.Windows.Controls.Viewbox)window.Content).Child;

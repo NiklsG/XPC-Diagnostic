@@ -110,7 +110,7 @@ partial class Dashboard
     }
     void TickSensors(Row r)
     {
-        latestReading = r; if (page == 12) RefreshAudit();
+        latestReading = r; if (page == 13 && ramText != null) ramText.Text = MemoryText(RamReport.Live(r)); if (page == 12) RefreshAudit();
         telemetry.Text = "Обновление " + r.S("Время") + "  " + Hardware.PowerReason + "\nVRAM • " + r.S("Источник VRAM") + "  " + r.S("Замер VRAM") + "    Всего " + r.S("Всего VRAM МиБ") + " МиБ   /   Свободно " + r.S("Свободно VRAM МиБ") + " МиБ";
         try { csv?.WriteLine(r.S("Время") + ";" + string.Join(';', Sensors.Keys.Select(k => r.S(k)))); } catch { csv?.Dispose(); csv = null; MessageBox.Show("Запись прервана."); }
         Append(DateTime.Now, Sensors.Keys.Select(r.N).ToArray()); if (page == 2) Draw();

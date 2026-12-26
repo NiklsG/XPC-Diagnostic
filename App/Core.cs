@@ -8,6 +8,7 @@ using Microsoft.Win32;
 
 class Row : Dictionary<string, string>
 {
+    [System.Text.Json.Serialization.JsonIgnore] public string Serial;
     public Row() : base(StringComparer.OrdinalIgnoreCase) { }
     public string S(string key) => TryGetValue(key, out var v) ? v ?? NA : NA;
     public double? N(string key) => double.TryParse(S(key), CultureInfo.InvariantCulture, out var n) && double.IsFinite(n) ? n : null;
@@ -36,7 +37,7 @@ record Report(string Order, string Comment, string Mode, int Days, DateTime Time
 }
 static class Core
 {
-    public const string NA = "Нет данных", Version = "1.1.3", Storage = @"root\Microsoft\Windows\Storage";
+    public const string NA = "Нет данных", Version = "1.2.0", Storage = @"root\Microsoft\Windows\Storage";
     public static string Clean(string s)
     {
         foreach (var name in new[] { Environment.UserName, Environment.MachineName }.Where(x => x.Length > 0))
