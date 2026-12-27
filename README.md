@@ -1,6 +1,8 @@
 # XPC Diagnostic
 
-Автор и разработчик — **Tsukuyomi**. Сведения о приложении доступны в экспертном режиме в разделе «Настройки» → «О программе».
+**Author & Developer — Tsukuyomi**
+
+Сведения о приложении доступны в экспертном режиме в разделе «Настройки» → «О программе».
 
 [![Сборка Windows x64](https://github.com/NiklsG/XPC-Diagnostic/actions/workflows/windows.yml/badge.svg)](https://github.com/NiklsG/XPC-Diagnostic/actions/workflows/windows.yml)
 **Windows 10 и 11 · x64 · .NET 10 · WPF**
