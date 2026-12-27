@@ -11,20 +11,26 @@ static class PreviewChecks
             return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests));
         }
     }
+    sealed class Feed(Func<HttpRequestMessage,HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            => Task.FromResult(respond(request));
+    }
     internal static async Task Run(Action<bool,string> check)
     {
         foreach (bool offline in new[] {true,false})
         {
             using var client = new HttpClient(new NetworkFailure(offline));
             try { await Releases.Latest(false,client); check(false,"expected network error"); }
-            catch (HttpRequestException e) { check(offline ? e.Message == "offline" : e.Message.Contains("ограничил"),"offline/rate limit"); }
+            catch (HttpRequestException e) { check(offline ? e.Message.Contains("недоступен") : e.Message.Contains("ограничил"),"offline/rate limit"); }
         }
         var dir = Directory.CreateTempSubdirectory("XPC-test-").FullName;
         var file = Path.Combine(dir,"settings.json");
         var prefs = Preferences.Load(file);
         check(prefs.Direct && prefs.Automatic && !prefs.Preview,"first launch");
+        prefs.LastTag = "v1.3.1"; prefs.Last = DateTime.Now; prefs.LastPreview = false;
         prefs.Direct = false; prefs.Automatic = false; prefs.Preview = true; prefs.Skip = "v2.0.0"; prefs.Write(file);
-        check(Preferences.Load(file) is {Direct:false, Automatic:false, Preview:true, Skip:"v2.0.0"},"repeat launch");
+        check(Preferences.Load(file) is {LastTag:"v1.3.1", LastPreview:false, Last:not null, Direct:false, Automatic:false, Preview:true, Skip:"v2.0.0"},"repeat launch");
         check(Releases.Newer("v1.2.2","1.2.2-preview"),"final after preview");
         check(!Releases.Newer("v1.2.2-preview.12","1.2.2"),"preview downgrade");
         check(Releases.Newer("v1.2.2-preview.10","1.2.2-preview.9"),"numeric preview");
@@ -56,9 +62,36 @@ static class PreviewChecks
         check(Releases.Select(Fixture("v1.2.0",false),false)==null,"no update");
         check(Releases.Select(Fixture("v9.1.0-preview",true),false)==null && Releases.Select(Fixture("v9.1.0-preview",true),true)!=null,"preview opt-in");
         Reject(()=>Releases.Select(Fixture("v9.1.0",false,"https://other.invalid/"),false),"foreign origin");
+        check(Releases.Newer("v1.3.1","1.3.0") && Releases.Newer("1.3.2","v1.3.1"),"released upgrades");
+        check(!Releases.Newer("1.3.2","v1.3.2") && !Releases.Newer("1.3.2-preview","v1.3.2"),"prefix and preview");
+        HttpResponseMessage Json(object value) => new(System.Net.HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value)) };
+        using (var channel = new HttpClient(new Feed(req => req.RequestUri.Query == ""
+            ? Json(Fixture("v9.0.0",false)) : Json(new[]{ Fixture("v9.1.0-preview",true), Fixture("v9.1.0-preview.2",true) }))))
+        {
+            check((await Releases.Check(false,channel)).Next.Tag == "v9.0.0","stable feed");
+            check((await Releases.Check(true,channel)).Next.Tag == "v9.1.0-preview.2","preview feed");
+        }
+        using (var partial = new HttpClient(new Feed(req => req.RequestUri.Query == "" ? Json(Fixture("v9.0.0",false)) : new(System.Net.HttpStatusCode.Forbidden))))
+            check((await Releases.Check(true,partial)) is { StableOnly:true, Next.Tag:"v9.0.0" },"preview failure retains stable");
+        using (var current = new HttpClient(new Feed(_ => Json(Fixture("v1.3.0",false)))))
+            check((await Releases.Check(false,current)) is {Next:null} state && state.Tag == "v1.3.0","latest without update");
         byte[] data = [1,2,3,4];
         var hash = Convert.ToHexString(SHA256.HashData(data));
         var sum = hash + "  " + Release.Asset + "\r\n";
+        string latestLink = "https://github.com/" + Release.Repo + "/releases/tag/v9.0.0";
+        using var fallbackClient = new HttpClient(new Feed(req =>
+        {
+            if (req.RequestUri.Host == "api.github.com") return new(System.Net.HttpStatusCode.Forbidden);
+            if (req.RequestUri.AbsolutePath.EndsWith("/latest"))
+                return new(System.Net.HttpStatusCode.Redirect) { Headers = { Location = new Uri(latestLink) } };
+            if (req.RequestUri.AbsolutePath.EndsWith(".sha256")) return new(System.Net.HttpStatusCode.OK) { Content = new StringContent(sum) };
+            if (req.Method != HttpMethod.Head) throw new Exception("EXE requested before confirmation");
+            return new(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(data) };
+        }));
+        var backup = await Releases.Check(true,fallbackClient);
+        check(backup.StableOnly && backup.Warning.Contains("403") && backup.Next is { Size:4,Tag:"v9.0.0" } && backup.Next.Digest == "sha256:"+hash,"public fallback");
+        latestLink = "https://other.invalid/releases/tag/v9.0.0";
+        Reject(()=>Releases.Check(false,fallbackClient).GetAwaiter().GetResult(),"foreign latest redirect");
         check(Releases.Checksum(sum,"sha256:"+hash.ToLowerInvariant()) == hash,"valid checksum");
         Reject(()=>Releases.Checksum(sum,"sha256:abc"),"digest mismatch");
         Reject(()=>Releases.Checksum(hash+"  bad.exe",null),"wrong asset");

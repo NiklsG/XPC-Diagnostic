@@ -34,7 +34,12 @@ static class Releases
         try { if (!Newer(tag, best?.Tag ?? Core.Version)) return best; }
         catch (InvalidDataException) { return best; }
         var assets = item.GetProperty("assets").EnumerateArray().ToArray();
-        JsonElement Asset(string name) => assets.Single(a => a.GetProperty("name").GetString() == name);
+        JsonElement Asset(string name)
+        {
+            var matches = assets.Where(a => a.GetProperty("name").GetString() == name).ToArray();
+            if (matches.Length != 1) throw new InvalidDataException("Проверьте выпуск на GitHub. Не найден единственный файл " + name);
+            return matches[0];
+        }
         var exe = Asset(Release.Asset);
         var sum = Asset(Release.Asset + ".sha256");
         var release = new Release(tag, item.GetProperty("body").GetString() ?? "Нет описания", exe.GetProperty("size").GetInt64(),
@@ -44,38 +49,124 @@ static class Releases
             throw new InvalidDataException("Неверный источник или размер обновления");
         return release;
     }
-    static async Task<HttpResponseMessage> Get(string url, CancellationToken token, bool asset = false, HttpClient transport = null)
+    static async Task<HttpResponseMessage> Get(string url, CancellationToken token, bool asset = false, HttpClient transport = null, bool head = false)
     {
-        var response = await (transport ?? client).GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+        async Task<HttpResponseMessage> Send(Uri uri)
+        {
+            using var request = new HttpRequestMessage(head ? HttpMethod.Head : HttpMethod.Get, uri);
+            return await (transport ?? client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        }
+        var response = await Send(new Uri(url));
         if (asset && (int)response.StatusCode is 302 or 307)
         {
             var next = response.Headers.Location;
             response.Dispose();
             if (!TrustedRedirect(next)) throw new InvalidDataException("Загрузка вне GitHub запрещена");
-            response = await client.GetAsync(next, HttpCompletionOption.ResponseHeadersRead, token);
+            response = await Send(next);
         }
         if (response.StatusCode == System.Net.HttpStatusCode.OK) return response;
-        response.Dispose();
-        throw new HttpRequestException((int)response.StatusCode is 403 or 429 ? "GitHub ограничил запросы. Повторите позже." : $"GitHub • HTTP {(int)response.StatusCode}");
+        using var failed = response;
+        var reset = response.Headers.TryGetValues("X-RateLimit-Reset", out var values) &&
+            long.TryParse(values.FirstOrDefault(), out long epoch) && epoch is > 0 and < 253402300800
+            ? $" Повторите после {DateTimeOffset.FromUnixTimeSeconds(epoch).LocalDateTime:dd.MM.yyyy HH:mm:ss}." : " Повторите позже.";
+        throw new HttpRequestException((int)response.StatusCode is 403 or 429
+            ? $"GitHub ограничил запросы (HTTP {(int)response.StatusCode})." + reset
+            : $"GitHub • HTTP {(int)response.StatusCode}. Повторите позже.", null, response.StatusCode);
     }
     internal static bool TrustedRedirect(Uri uri) => uri is { IsAbsoluteUri:true, Scheme:"https", Port:443, UserInfo:"", Host:"release-assets.githubusercontent.com" or "objects.githubusercontent.com" };
-    public static async Task<Release> Latest(bool previews, HttpClient transport = null)
+    internal record Result(string Tag, Release Next, string Warning = "", bool StableOnly = false);
+    public static async Task<Release> Latest(bool previews, HttpClient transport = null) =>
+        (await Check(previews, transport)).Next;
+
+    internal static async Task<Result> Check(bool previews, HttpClient transport = null)
     {
-        using var limit = new CancellationTokenSource(15000);
         async Task<JsonDocument> Read(string suffix)
         {
-            using var response = await Get(Api + suffix, limit.Token, transport: transport);
-            await response.Content.LoadIntoBufferAsync(4_000_000, limit.Token);
-            return JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(limit.Token));
+            using var timeout = new CancellationTokenSource(15000);
+            using var response = await Get(Api + suffix, timeout.Token, transport: transport);
+            await response.Content.LoadIntoBufferAsync(4_000_000, timeout.Token);
+            return JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token));
         }
-        using var stable = await Read("/latest");
-        var result = Select(stable.RootElement, false);
-        if (previews)
+        Result stable;
+        try
+        {
+            using var doc = await Read("/latest");
+            var item = doc.RootElement;
+            string tag = item.GetProperty("tag_name").GetString();
+            if (item.GetProperty("draft").GetBoolean() || item.GetProperty("prerelease").GetBoolean()
+                || !tag.StartsWith('v') || Parse(tag).Stage != int.MaxValue)
+                throw new InvalidDataException("GitHub вернул некорректный стабильный выпуск.");
+            stable = new(tag, Select(item, false));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            string reason = ApiError(ex);
+            UpdateLog.Write("GitHub API: " + reason);
+            try
+            {
+                var result = await PublicRelease(transport);
+                return result with { Warning = reason + " Стабильная версия проверена через GitHub Releases." +
+                    (previews ? " Тестовые выпуски проверить не удалось." : ""), StableOnly = previews };
+            }
+            catch (Exception fallback) when (fallback is HttpRequestException or OperationCanceledException)
+            {
+                UpdateLog.Write("GitHub Releases: " + UpdateLog.Describe(fallback));
+                throw new HttpRequestException(reason + " Резервный источник GitHub Releases также недоступен.", fallback);
+            }
+        }
+        if (!previews) return stable;
+        try
         {
             using var list = await Read("?per_page=100");
-            foreach (var item in list.RootElement.EnumerateArray()) result = Select(item, true, result);
+            var best = stable;
+            foreach (var item in list.RootElement.EnumerateArray())
+            {
+                if (!item.GetProperty("prerelease").GetBoolean() || item.GetProperty("draft").GetBoolean()) continue;
+                var tag = item.GetProperty("tag_name").GetString();
+                if (tag == null || !tag.StartsWith('v') || !tag.Contains('-')) continue;
+                try { if (!Newer(tag, best.Tag)) continue; }
+                catch (InvalidDataException) { continue; }
+                best = new(tag, Select(item, true));
+            }
+            return best;
         }
-        return result;
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            return stable with { Warning = ApiError(ex) + " Проверены только стабильные выпуски.", StableOnly = true };
+        }
+    }
+
+    static string ApiError(Exception ex) => ex switch
+    {
+        HttpRequestException { StatusCode: not null } => ex.Message,
+        OperationCanceledException => "GitHub API не ответил за 15 секунд.",
+        _ => "GitHub API недоступен. Проверьте подключение к интернету."
+    };
+
+    // The public Latest link is independent of the REST API quota. Never follow an arbitrary Location.
+    static async Task<Result> PublicRelease(HttpClient transport)
+    {
+        const string root = "https://github.com/" + Release.Repo + "/releases/";
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = limit.Token;
+        using var redirect = await (transport ?? client).GetAsync(root + "latest", HttpCompletionOption.ResponseHeadersRead, token);
+        if ((int)redirect.StatusCode is not (302 or 307))
+            throw new HttpRequestException("GitHub Releases недоступен.", null, redirect.StatusCode);
+        var url = redirect.Headers.Location?.OriginalString;
+        const string prefix = root + "tag/v";
+        if (url == null || !url.StartsWith(prefix, StringComparison.Ordinal))
+            throw new InvalidDataException("Недопустимый адрес стабильного выпуска.");
+        var tag = url[(prefix.Length - 1)..];
+        if (Parse(tag).Stage != int.MaxValue) throw new InvalidDataException("Ожидался стабильный выпуск.");
+        if (!Newer(tag, Core.Version)) return new(tag, null);
+        var release = new Release(tag, "Стабильный выпуск XPC Diagnostic. Подробности на GitHub.", 0, null);
+        using var sum = await Get(release.Url + ".sha256", token, true, transport);
+        await sum.Content.LoadIntoBufferAsync(1024, token);
+        string hash = Checksum(await sum.Content.ReadAsStringAsync(token), null);
+        using var headers = await Get(release.Url, token, true, transport, head:true);
+        if (headers.Content.Headers.ContentLength is not long size || size is <= 0 or > 536870912)
+            throw new InvalidDataException("Не удалось подтвердить размер обновления.");
+        return new(tag, release with { Size = size, Digest = "sha256:" + hash });
     }
     internal static string Checksum(string text, string digest)
     {

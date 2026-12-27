@@ -23,7 +23,7 @@ static class Installer
     public static void Ready()
     {
         if (Environment.GetCommandLineArgs() is [_, "--updated", var key] && Guid.TryParseExact(key, "N", out _) &&
-            EventWaitHandle.TryOpenExisting(Signal(key), out var ready)) using (ready) ready.Set();
+            EventWaitHandle.TryOpenExisting(Signal(key), out var ready)) using (ready) { ready.Set(); UpdateLog.Write("Новая версия запущена."); }
     }
     static string Hash(string path)
     {
@@ -71,15 +71,18 @@ static class Installer
             try
             {
                 if (Hash(target) != Hash(Environment.ProcessPath)) throw new IOException("Исходный EXE изменился");
+                UpdateLog.Write("Замена EXE → " + plan.Tag);
                 Swap(target, stage, () => Launch(target, plan.Hash));
+                UpdateLog.Write("Замена EXE и перезапуск подтверждены.");
             }
             catch (Exception ex)
             {
+                UpdateLog.Write("Ошибка замены или запуска: " + UpdateLog.Describe(ex));
                 MessageBox.Show("Не удалось обновить XPC Diagnostic. " + ex.Message, "XPC");
                 if (File.Exists(target) && Hash(target) == Hash(Environment.ProcessPath)) Process.Start(new ProcessStartInfo(target) { UseShellExecute = false });
             }
         }
-        catch (Exception ex) { if (accepted) MessageBox.Show(ex.Message, "XPC"); }
+        catch (Exception ex) { UpdateLog.Write("Ошибка установщика: " + UpdateLog.Describe(ex)); if (accepted) MessageBox.Show(ex.Message, "XPC"); }
         finally { if (stage != null) TryDelete(stage); if (accepted && new DirectoryInfo(AppContext.BaseDirectory).Name.StartsWith("XPC-Update-")) TryDelete(Path.Combine(AppContext.BaseDirectory, "Package.exe")); }
     }
     internal static void Swap(string target, string stage, Func<bool> launch)
@@ -94,7 +97,7 @@ static class Installer
         {
             if (File.Exists(backup))
             {
-                try { File.Move(backup, target, true); }
+                try { File.Move(backup, target, true); UpdateLog.Write("Предыдущая версия восстановлена."); }
                 catch { throw new IOException("Восстановите предыдущий EXE из файла " + backup); }
             }
             throw;

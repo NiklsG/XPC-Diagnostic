@@ -11,6 +11,8 @@ sealed class Preferences
     public bool Preview { get; set; }
     public string Skip { get; set; }
     public DateTime? Last { get; set; }
+    public string LastTag { get; set; }
+    public bool? LastPreview { get; set; }
     public bool Html { get; set; } = true;
     public bool Json { get; set; } = true;
     public bool Zip { get; set; } = true;
@@ -84,6 +86,7 @@ partial class Dashboard
         StartMonitoring();
         if (prefs.Direct) _ = ChangeDirect(true, initial:true);
         if (prefs.Automatic) _ = CheckUpdates(false);
+        else UpdateLog.Write("Автоматическая проверка отключена в настройках.");
         return !closed;
     }
     [DllImport("shell32.dll")]
