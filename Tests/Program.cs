@@ -231,6 +231,14 @@ var captured = demo with { HardwareDiagnostics = diagnostic, DirectPolling = tru
 var suspicious = captured with { HardwareDiagnostics = diagnostic with { Sensors = [high] } };
 var compact = Export.ForExport(suspicious, false);
 Assert(compact.HardwareDiagnostics.AvailableCount == 1 && compact.HardwareDiagnostics.SuspiciousCount == 1 && !System.Text.Json.JsonSerializer.Serialize(compact).Contains("2.608") && Export.ForExport(suspicious, true).HardwareDiagnostics.Sensors[0].RawValue == 2.608, "two reports");
+foreach (var sample in new[] { compact, captured })
+{
+    using var document = System.Text.Json.JsonDocument.Parse(Export.Serialize(sample));
+    var fields = document.RootElement;
+    Assert(fields.GetProperty("Author").GetString() == "Tsukuyomi" && fields.GetProperty("AppVersion").GetString() == Core.Version, "JSON author and version");
+    var markup = Export.Html(sample);
+    Assert(markup.Contains("© 2026 Tsukuyomi — XPC Diagnostic") && markup.Contains("Diagnostic · " + Core.Version + "</h2>"), "HTML credit and version");
+}
 var saved = System.Text.Json.JsonSerializer.SerializeToElement(captured);
 Assert(saved.GetProperty("HardwareDiagnostics").GetProperty("PawnIO").GetProperty("OpenError").GetInt32() == 2 && saved.GetProperty("DirectPolling").GetBoolean() && saved.TryGetProperty("FallbackSources", out _), "hardware JSON");
 Console.WriteLine($"Passed {n}");

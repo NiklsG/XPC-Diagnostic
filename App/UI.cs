@@ -142,7 +142,13 @@ partial class Dashboard : Window
             Add(Card(Label("Расширенная диагностика", 20), Label("Права администратора могут открыть доступ к SMART, TPM и заголовкам дампов. Номер заказа и описание переносятся в новое окно для той же учётной записи.", 14, muted),
              new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator) ? Label("Запущено с повышенными правами", 15, green) :
              Btn("Перезапустить от имени администратора", Restart)));
-            Add(Card(Label("Форматы при сохранении", 19), Line(html, json, zip), Label("После проверки HTML, JSON и ZIP автоматически сохраняются в локальной папке XPC Diagnostic в LocalAppData. Перед отправкой проверьте содержимое.", 14, muted), Btn("Лицензии компонентов", Licenses))); return;
+            Add(Card(Label("Форматы при сохранении", 19), Line(html, json, zip), Label("После проверки HTML, JSON и ZIP автоматически сохраняются в локальной папке XPC Diagnostic в LocalAppData. Перед отправкой проверьте содержимое.", 14, muted), Btn("Лицензии компонентов", Licenses)));
+            const string projectUrl = "https://github.com/" + Release.Repo;
+            Add(Card(Label("О программе", 19),
+                Label("XPC Diagnostic   •   " + Core.Version, 16, "#B9AEFF", true),
+                Label("Автор и разработчик   •   " + Core.Author, 14, muted),
+                Line(Btn("GitHub   ·   " + Release.Repo, () => Open(projectUrl)))));
+            return;
         }
         if (index is 0 or 3) { Overview(); if (expert && !busy && report == null) Add(DriverCard()); }
         if (index == 4 && report != null) { EventsPage(); return; }
@@ -188,7 +194,7 @@ partial class Dashboard : Window
             e.Content = p;
         }; body.Children.Add(Card(e));
     }
-    static void Open(string path) { try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch { MessageBox.Show("Не удалось открыть файл или папку."); } }
+    static void Open(string path) { try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch { MessageBox.Show("Не удалось открыть файл, папку или ссылку."); } }
     async void Start()
     {
         if (busy || updating || elevating) return;

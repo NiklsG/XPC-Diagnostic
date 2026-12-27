@@ -18,8 +18,8 @@ summary{font-weight:bold;cursor:pointer}p,small,dt{color:#94a3b8}dl{display:grid
 dd{margin:0}body{overflow-wrap:anywhere}article{border-left:4px solid #94a3b8}.s1{border-color:#22c55e}.s2{border-color:#f59e0b}.s3{border-color:#ef4444}
 @media print{body,article,details,strong{background:white;color:black}p,small,dt{color:#333}button{display:none}article,dl{break-inside:avoid}}
 </style><body><button onclick="document.querySelectorAll('details').forEach(d=>d.open=true);window.print()">Печать / PDF</button>
-<h2><strong>XPC</strong> Diagnostic · 1.3.0</h2>
 """);
+        b.Append($"<h2><strong>XPC</strong> Diagnostic · {E(r.AppVersion)}</h2>");
         b.Append($"<p>{r.Time:dd.MM.yyyy HH:mm:ss} · {E(r.Mode)} · {(r.Days == 0 ? "Вся доступная история Windows" : r.Days + " дн.")}</p><h1>{Summary(r)}</h1><p>{r.ReportId} · {r.DurationSeconds:F1} с · Администратор {Val(r.Administrator)}</p>");
         if (r.Order != "") b.Append($"Заказ № {E(r.Order)}");
         b.Append($"<p>{E(r.Comment)}</p>Результаты относятся только к периоду наблюдения. Предупреждение требует проверки.");
@@ -48,7 +48,7 @@ dd{margin:0}body{overflow-wrap:anywhere}article{border-left:4px solid #94a3b8}.s
             }
             b.Append("</details>");
         }
-        return b.Append("</body></html>").ToString();
+        return b.Append($"<footer><small>{Core.Copyright}</small></footer></body></html>").ToString();
     }
     public static string Empty(Block b) => b.Title == "Блок питания" ? "Модель и мощность недоступны через Windows" : b.Error is "AccessDenied" or "UnauthorizedAccessException" ? "Нет доступа. Можно повторить с правами администратора." : b.Error is "InvalidClass" or "NotSupported" or "InvalidNamespace" ? "Источник недоступен на этом ПК" : b.Error ?? (b.Title is "System" or "Application" or "Устройства" or "BSOD" or "Подкачка" or "Обновления • 30 дней" ? "Нет записей" : NA);
     public static string Name(Report r) => "XPC_Diagnostic_" + (r.Order.Length > 0 ? Regex.Replace(r.Order, @"[^0-9A-Za-z_-]", "_") + "_" : "") + r.Time.ToString("yyyy-MM-dd_HH-mm-ss");

@@ -57,7 +57,8 @@ partial class Dashboard
         top.Children.Add(Label("XPC   /   Diagnostic   " + Core.Version, 21, "#B9AEFF", true));
         Update(); toggle.Click += (_, _) => { expert = !expert; Update(); Store(); ShowPage(0); };
         var dock = new DockPanel();
-        toggle.Padding = new(10, 8, 10, 8); var bottom = Stack(toggle, remember, Label("XPC Diagnostic   " + Core.Version, 13, muted), Label(Analysis.Admin ? "Администратор" : "Обычные права", 13, muted), status);
+        toggle.Padding = new(10, 8, 10, 8); var bottom = Stack(toggle, remember, Label("XPC Diagnostic   " + Core.Version, 13, muted), Label(Analysis.Admin ? "Администратор" : "Обычные права", 13, muted), status,
+            Label("Developed by " + Core.Author, 12, muted));
         DockPanel.SetDock(bottom, Dock.Bottom); dock.Children.Add(bottom);
         dock.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = Stack(brand, Label("DIAGNOSTIC", 12, muted, true), menu) });
         return new Border { Child = dock, Background = B("#0F1119"), Width = 244, Padding = new(16, 12, 8, 14) };

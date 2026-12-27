@@ -4,6 +4,7 @@ global using System.Text;
 global using System.Text.RegularExpressions;
 global using static Core;
 using System.Management;
+using System.Reflection;
 using Microsoft.Win32;
 
 class Row : Dictionary<string, string>
@@ -37,6 +38,7 @@ record Job(string Title, Func<List<Row>> Read);
 record Report(string Order, string Comment, string Mode, int Days, DateTime Time, List<Block> Data, List<Finding> Checks)
 {
     public string AppVersion => Core.Version;
+    public string Author => Core.Author;
     public string SchemaVersion => "1.2.3";
     public string ReportMode { get; init; } = "Расширенный";
     public string Summary => Export.Summary(this);
@@ -53,7 +55,11 @@ record Report(string Order, string Comment, string Mode, int Days, DateTime Time
 }
 static class Core
 {
-    public const string NA = "Нет данных", Version = "1.3.0", Storage = @"root\Microsoft\Windows\Storage";
+    public const string NA = "Нет данных", Storage = @"root\Microsoft\Windows\Storage";
+    static readonly Assembly ProductAssembly = typeof(Core).Assembly;
+    public static readonly string Version = ProductAssembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion.Split('+')[0];
+    public static readonly string Author = ProductAssembly.GetCustomAttribute<AssemblyCompanyAttribute>().Company;
+    public static readonly string Copyright = ProductAssembly.GetCustomAttribute<AssemblyCopyrightAttribute>().Copyright;
     public static string Clean(string s)
     {
         foreach (var name in new[] { Environment.UserName, Environment.MachineName }.Where(x => x.Length > 0))
