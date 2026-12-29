@@ -53,6 +53,10 @@ static class PreviewChecks
                 new {name=Release.Asset,size=4,browser_download_url=spoof+url},
                 new {name=Release.Asset+".sha256",size=128,browser_download_url=url+".sha256"} }});
         }
+        var stable132=new Release("v1.3.2","",4,null);
+        var candidate14=Fixture("v1.4.0-preview.1",true);
+        check(Releases.Select(candidate14,false,stable132)==stable132&&Releases.Select(candidate14,true,stable132)?.Tag=="v1.4.0-preview.1","1.4 preview channel");
+        check(Releases.Newer("v1.4.0","1.4.0-preview.1")&&!Releases.Newer("v1.4.0-preview.1","1.4.0"),"1.4 release order");
         var previous = new Release("v1.2.3-preview","",1,null);
         var candidate = Fixture("v1.3.0-preview",true);
         foreach (var channel in new[] {false,true})

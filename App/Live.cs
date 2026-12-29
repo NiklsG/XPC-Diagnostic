@@ -134,6 +134,7 @@ partial class Dashboard
     void Health()
     {
         live.Notify();
+        watchStatus.Text=archive!=null?"Просмотр отчёта":live.Status.Split("    ·")[0];
         if (indicator != null) { indicator.Foreground = B(live.Stale(Environment.TickCount64) ? amber : green); indicator.ToolTip = service.LastError; }
         if (directStatus == null) return;
         var state = Hardware.State;
@@ -179,7 +180,7 @@ partial class Dashboard
         AutomationProperties.SetAutomationId(indicator, "LiveStatus");
         body.Children.Add(Label("Текущее состояние ПК",22,"#FFFFFF",true));
         body.Children.Add(indicator);
-        summaryGrid = GridFor(215); body.Children.Add(summaryGrid); FillOverview(summaryGrid);
+        summaryGrid = GridFor(expert?288:215); body.Children.Add(summaryGrid); FillOverview(summaryGrid);
     }
     void Paint()
     {
@@ -195,10 +196,10 @@ partial class Dashboard
             var load = n.HasValue ? $"Загрузка {n:F1}%" : "Загрузка —";
             controls.text.Text = title switch
             {
-                "Процессор" => load + Temp("CPU"),
+                "Процессор" => load + Temp("CPU") + (r.N("CPU МГц") is double hz?$"\n{hz:F0} МГц":""),
                 "Видеокарта" => load + Temp("GPU") + (r.N("VRAM МиБ") is double v ? $"\nVRAM  {v / 1024:F2}" + (r.N("Всего VRAM МиБ") is double total ? $" / {total / 1024:F2}" : "") + " ГБ" : "\nVRAM —"),
-                "Память" => (r.N("RAM ГБ") is double used ? $"{used:F2} / {r.N("Всего RAM ГБ"):F2} ГБ\n" : "") + load,
-                _ => systemVolume?.N("Свободно ГиБ") is double free ? $"Свободно {free:F0} ГБ из {systemVolume.N("ГиБ"):F0} ГБ\nСистемный том" : "Свободное место —"
+                "Память" => (r.N("RAM ГБ") is double used ? $"{used:F2} / {r.N("Всего RAM ГБ"):F2} ГБ\n" : "") + load + (r.N("Доступно ГиБ") is double freeRam?$"  ·  свободно {freeRam:F1} ГиБ":""),
+                _ => systemVolume?.N("Свободно ГиБ") is double free ? $"Свободно {free:F0} ГБ из {systemVolume.N("ГиБ"):F0} ГБ\nСистемный том" + (r.N("Диск °C") is double t?$"   •   макс. {t:F0} °C":"") : "Свободное место —"
             };
             var bar = controls.bar; bar.Visibility = n.HasValue ? Visibility.Visible : Visibility.Hidden;
             if (n.HasValue)

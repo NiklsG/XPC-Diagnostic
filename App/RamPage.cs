@@ -49,7 +49,7 @@ partial class Dashboard
         if (report != null && Rows("Память").Any(r => r.Serial != null))
             body.Children.Add(Line(Btn("Экспорт с серийными номерами…", SaveMemoryCopy), Label("В стандартном отчёте номера скрыты", 13, muted)));
         if (report == null) body.Children.Add(Card(Label("Запустите диагностику для чтения модулей, контроллера и SPD.", 16), Launch()));
-        body.Children.Add(Card(Label("Мониторинг   •   текущие показания", 18, green, true), ramText = Label(MemoryText(RamReport.Live(latestReading)), 15)));
+        if(archive==null)body.Children.Add(Card(Label("Мониторинг   •   текущие показания", 18, green, true), ramText = Label(MemoryText(RamReport.Live(latestReading)), 15)));
         foreach (var title in new[] { RamReport.General, RamReport.Alerts, RamReport.Modules, RamReport.Timings, RamReport.Profiles, RamReport.Controller, RamReport.Monitor })
         {
             var rows = Rows(RamReport.Prefix + title);

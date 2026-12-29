@@ -1,6 +1,12 @@
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
+using System.Windows.Data;
+sealed class DayConverter:IValueConverter
+{
+    public object Convert(object value,Type type,object parameter,CultureInfo culture)=>DateTime.TryParse(value as string,out var date)?date.ToString("dd MMMM yyyy"):Core.NA;
+    public object ConvertBack(object value,Type type,object parameter,CultureInfo culture)=>throw new NotSupportedException();
+}
 
 static class Trends
 {
@@ -61,7 +67,7 @@ partial class Dashboard
         try
         {
             var snapshot=report;
-            var saved=snapshot==null && IsLoaded?await Task.Run(()=>Configurations.Load(Configurations.Folder)):null;
+            var saved=archive==null && IsLoaded?await Task.Run(()=>Configurations.Load(Configurations.Folder)):null;
             if(page!=17 || closed || report!=snapshot)return;
             var changes=saved==null?Rows(Configurations.Changes):Configurations.Log(saved);
             if(changes.Count>0)
@@ -72,9 +78,15 @@ partial class Dashboard
                 body.Children.Add(Stack(table,info));
             }
             else body.Children.Add(Label("Изменений между доступными замерами пока нет."));
-            if(saved!=null) foreach(var item in saved.DistinctBy(x=>x.Key).Reverse())
-                body.Children.Add(Card(new Expander{Header=item.Time.ToString("g")+" • "+item.Key,Foreground=B("#C4B5FD"),Content=Label(TextOf(item.Parts))}));
-            else if(snapshot!=null) foreach(var b in snapshot.Data.Where(b=>b.Title is "Конфигурации" or "Ошибка записи истории" || b.Title==Configurations.Changes && b.Error!=null)) Details(b);
+            if(saved!=null) foreach(var item in saved.AsEnumerable().Reverse())
+            {
+                var parts=new Row();var drivers=new Row();
+                foreach(var field in item.Parts)(field.Key.StartsWith("Драйверы ")?drivers:parts)[field.Key]=field.Value;
+                var exp=new Expander{Header=Label(item.Time.ToString("g")+"   •   "+item.Key,16,"#C4B5FD")};
+                exp.Expanded+=(_,_)=>exp.Content??=Stack(Parameters(parts),new Expander{Header="Подробно о драйверах",Foreground=B(muted),Content=Parameters(drivers)});
+                body.Children.Add(Card(exp));
+            }
+            else if(snapshot!=null) foreach(var b in snapshot.Data.Where(b=>b.Title is "Конфигурации" or "Ошибка записи истории" or Configurations.Current || b.Title==Configurations.Changes && b.Error!=null)) BlockView(b);
         }
         catch(Exception ex){if(page==17)body.Children.Add(Label("Не удалось прочитать историю • "+Audit.Error(ex),14,amber));}
     }
@@ -114,8 +126,8 @@ partial class Dashboard
             }
             catch(Exception e){Notice("Не удалось выполнить сравнение",e is InvalidDataException?e.Message:"Проверьте формат отчёта XPC и доступ к файлу.","Закрыть");}
         }
-        body.Children.Add(Card(Label("Сравнивайте отчёты одного ПК за сопоставимые периоды. Отсутствие повторений не подтверждает устранение проблемы. Выбранное сравнение войдёт в следующую копию отчёта.",14,muted),
-            Line(Btn("Выбрать предыдущий JSON",Choose,true),Btn("Сохранить копию",Save)),view));
+        body.Children.Add(Card(Label("Сравнивайте отчёты одного ПК за сопоставимые периоды. Отсутствие повторений не подтверждает устранение проблемы."+(archive==null?" Сравнение войдёт в следующую копию отчёта.":" Исходный JSON не изменяется."),14,muted),
+            Line(Btn("Выбрать предыдущий JSON",Choose,true),Btn(archive==null?"Сохранить копию":"Скопировать исходный JSON",Save)),view));
         Render();
     }
     void IncidentPage()
@@ -136,7 +148,7 @@ partial class Dashboard
         items.SelectionChanged+=(_,_)=>{
             if(items.SelectedItem is not Row r)return;
             var related=Rows("System").Concat(Rows("Application")).Concat(Rows("BSOD")).Where(x=>x.S("Инцидент")==r.S("Инцидент"));
-            detail.Text=TextOf(r)+"\n\n"+string.Join("\n\n",related.Select(TextOf));
+            detail.Text=TextOf(r)+"\n\n"+string.Join("\n\n",related.Take(25).Select(TextOf));
         };
         var chart=new Canvas{Height=158,Background=B(bg)};
         var viewport=new ScrollViewer{Content=chart,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled};
@@ -147,7 +159,20 @@ partial class Dashboard
             bool Ok(Row r,string field,ComboBox c)=>c.SelectedIndex==0 || r.S(field)==(string)c.SelectedItem;
             var list=all.Where(r=>Includes(r,kind.SelectedIndex==0?null:(string)kind.SelectedItem) && Ok(r,"Статус",level) && Ok(r,"Конфигурация",config) && Ok(r,"Актуальность",state)
                 && (r.S("Код")+" "+r.S("Связанные события")+" "+r.S("Название")).Contains(search.Text,StringComparison.OrdinalIgnoreCase)).ToList();
-            items.ItemsSource=list; chart.Children.Clear(); detail.Text="Выберите строку для просмотра подробностей.";
+            items.ItemsSource=list;
+            if(scale.SelectedIndex==0 && CollectionViewSource.GetDefaultView(list) is ListCollectionView days)
+            {
+                days.GroupDescriptions.Add(new PropertyGroupDescription("[Дата]",new DayConverter()));
+                if(items.GroupStyle.Count==0)
+                {
+                    var template=new DataTemplate();
+                    var heading=new FrameworkElementFactory(typeof(TextBlock));
+                    heading.SetBinding(TextBlock.TextProperty,new Binding("Name"));heading.SetValue(TextBlock.ForegroundProperty,B("#B9AEFF"));
+                    template.VisualTree=heading;items.GroupStyle.Add(new GroupStyle{HeaderTemplate=template});
+                    VirtualizingPanel.SetIsVirtualizingWhenGrouping(items,true);
+                }
+            }
+            chart.Children.Clear(); detail.Text="Выберите строку для просмотра подробностей.";
             var buckets=Trends.Buckets(list,scale.SelectedIndex);
             summary.Text=$"Записей в таблице • {list.Count}. Столбцы показывают инциденты без служебных записей.";
             if(buckets.Count==0){chart.Width=double.NaN;return;}
@@ -174,7 +199,7 @@ partial class Dashboard
         search.TextChanged+=(_,_)=>Draw();viewport.SizeChanged+=(_,_)=>Draw();
         body.Children.Add(Card(Line(scale,kind,level,config,state,Label("Код",14),search),summary,viewport,
             Label("Оранжевый • от трёх инцидентов и минимум вдвое выше среднего. Зелёный • изменение конфигурации. Интервалы без записей не доказывают отсутствие сбоев.",13,muted),items,detail));
-        if(changes.Count>0) Details(new(Configurations.Changes,changes));
+        if(changes.Count>0) BlockView(new(Configurations.Changes,changes));
         CoverageCards(); Draw();
     }
 }

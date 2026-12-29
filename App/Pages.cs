@@ -24,6 +24,9 @@ partial class Dashboard
         SourceInitialized += (_, _) => DarkTitle(this);
         Resources = (ResourceDictionary)System.Windows.Markup.XamlReader.Parse("""
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<SolidColorBrush x:Key="FocusColor" Color="#BBA8FF"/>
+<Style TargetType="Button"><Setter Property="FontSize" Value="14"/><Setter Property="MinHeight" Value="32"/>
+<Style.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Opacity" Value="0.82"/></Trigger></Style.Triggers></Style>
 <Style TargetType="ScrollBar">
 <Setter Property="Width" Value="11"/><Setter Property="Template"><Setter.Value>
 <ControlTemplate TargetType="ScrollBar"><Border Background="#10121A"><Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="{TemplateBinding Orientation}">
@@ -49,27 +52,38 @@ partial class Dashboard
         var remember = Tick("Запомнить выбор", File.Exists(preference));
         void Store() { try { if (remember.IsChecked == true) { Directory.CreateDirectory(Path.GetDirectoryName(preference)); File.WriteAllText(preference, expert ? "expert" : "simple"); } else if (File.Exists(preference)) File.Delete(preference); } catch { MessageBox.Show("Не удалось сохранить режим."); } }
         remember.Click += (_, _) => Store();
-        var toggle = Btn("", () => { });
+        var toggle = modeToggle = Btn("", () => { });
         void Update() => toggle.Content = expert ? "Простой режим" : "Экспертный режим";
         var modeButton = Btn("Экспертный режим", () => toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
         DockPanel.SetDock(modeButton, Dock.Right); top.Children.Add(modeButton);
         if (!Analysis.Admin) { var elevate = Btn("Перезапустить от имени администратора", Restart); DockPanel.SetDock(elevate, Dock.Right); top.Children.Add(elevate); }
         top.Children.Add(Label("XPC   /   Diagnostic   " + Core.Version, 21, "#B9AEFF", true));
-        Update(); toggle.Click += (_, _) => { expert = !expert; Update(); Store(); ShowPage(0); };
+        Update(); toggle.Click += (_, _) => { if(archive!=null)ExitArchive(); expert = !expert; Update(); Store(); ShowPage(expert?nav.Route(Math.Clamp(prefs.Home,0,8)):0); };
         var dock = new DockPanel();
-        toggle.Padding = new(10, 8, 10, 8); var bottom = Stack(toggle, remember, Label("XPC Diagnostic   " + Core.Version, 13, muted), Label(Analysis.Admin ? "Администратор" : "Обычные права", 13, muted), status,
-            Label("Developed by " + Core.Author, 12, muted));
+        toggle.Padding=new(10,6,10,6);
+        var bottom=fullFooter=Stack(toggle,remember,Label("v"+Core.Version+"   ·   "+(Analysis.Admin?"Админ":"Обычные права"),12,muted),
+            watchStatus,Label("Developed by "+Core.Author,12,muted));
+        watchStatus.Foreground=B(green);
+        var simple=Btn("⇄",()=>toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+        simple.ToolTip="Простой режим • XPC "+Core.Version+" • Developed by Tsukuyomi";
+        slimFooter=Stack(simple);DockPanel.SetDock(slimFooter,Dock.Bottom);dock.Children.Add(slimFooter);
         DockPanel.SetDock(bottom, Dock.Bottom); dock.Children.Add(bottom);
-        dock.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = Stack(brand, Label("DIAGNOSTIC", 12, muted, true), menu) });
-        return new Border { Child = dock, Background = B("#0F1119"), Width = 244, Padding = new(16, 12, 8, 14) };
+        var bar=new DockPanel{Margin=new(0,0,0,6)};
+        logo=brand;logo.FontSize=26;subtitle=Label("DIAGNOSTIC",11,muted,true);
+        subtitle.Margin=new(6,14,0,0);
+        var collapse=Btn("☰",CollapseMenu);collapse.Padding=new(9,4,9,4);collapse.ToolTip="Свернуть или развернуть меню";
+        DockPanel.SetDock(collapse,Dock.Right);bar.Children.Add(collapse);bar.Children.Add(Line(logo,subtitle));
+        DockPanel.SetDock(bar,Dock.Top);dock.Children.Add(bar);
+        dock.Children.Add(new ScrollViewer { VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=menu });
+        return new Border { Child = dock, Background = B("#12131D"), Width = 244, Padding = new(16, 12, 8, 14) };
     }
     UniformGrid GridFor(int min, int max = 4)
     {
         var grid = new UniformGrid { Columns = 2 };
-        grid.SizeChanged += (_, _) => grid.Columns = Math.Clamp((int)(grid.ActualWidth / min), 1, max); return grid;
+        grid.SizeChanged += (_, _) => grid.Columns = grid==summaryGrid && grid.ActualWidth/min is >=3 and <4 ? 2 : Math.Clamp((int)(grid.ActualWidth / min), 1, max); return grid;
     }
     Button Launch() { var b = Btn("Начать диагностику     →", Start, true); b.FontSize = 18; b.Height = 56; return b; }
-    List<Row> Rows(string title) => (report?.Data ?? preview).Find(b => b.Title == title)?.Rows ?? [];
+    List<Row> Rows(string title) => VisibleData.Find(b => b.Title == title)?.Rows ?? [];
     UniformGrid summaryGrid;
     void FillOverview(UniformGrid g)
     {
@@ -84,7 +98,28 @@ partial class Dashboard
             var text = Label("", 14); System.Windows.Automation.AutomationProperties.SetAutomationId(text, "Live" + title);
             var bar = new ProgressBar { Height = 5, Maximum = 100, BorderThickness = new(0), Background = B(bg), Foreground = B("#06B6D4"), Margin = new(0, 6, 0, 0) };
             tiles[title] = (text, bar);
-            g.Children.Add(Card(Line(symbol, Label(title, 14, muted)), Label(preview.Count == 0 ? "Чтение…" : model, 15, "#F8FAFC", true), Label(preview.Count == 0 ? "" : sub, 13, muted), text, bar));
+            if(title=="Память")
+            {
+                var channel=report?.Data.Find(b=>b.Title==RamReport.Prefix+RamReport.Timings)?.Rows.FirstOrDefault(x=>x.S("Параметр")=="Каналы")?.S("Значение");
+                sub=string.Join(" / ",rows.Select(x=>x.S("Настроено MT/s")).Where(v=>v!=NA).Distinct());
+                if(sub.Length>0)sub+=" MT/s";
+                if(channel!=null&&channel!=NA)sub+="  •  "+channel;
+            }
+            if(title=="Накопители")
+            {
+                var disk=report?.Data.Find(b=>b.Title==title)?.Rows.Find(x=>x.S("Диск")==systemDisk && x.S("Модель")==model);
+                sub=disk?.N("Критические флаги") is double flags?"SMART • флаги "+flags+" (снимок)":"SMART • нет привязанных данных";
+                if(systemDisk==null||r.S("Диск")!=systemDisk){sub="Системный диск не определён";model="Системный том";}
+            }
+            var card=Card(Line(symbol, Label(title, 14, muted)), Label(preview.Count == 0 ? "Чтение…" : model, 16, "#F8FAFC", true), Label(preview.Count == 0 ? "" : sub, 13, muted), text, bar);
+            if(expert)
+            {
+                card.Focusable=true;
+                card.KeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Enter)ShowPage(title switch {"Процессор"=>20,"Видеокарта"=>21,"Память"=>13,_=>11});};
+                card.Cursor=System.Windows.Input.Cursors.Hand;card.ToolTip="Подробнее • "+title;
+                card.MouseLeftButtonUp+=(_,_)=>ShowPage(title switch {"Процессор"=>20,"Видеокарта"=>21,"Память"=>13,_=>11});
+            }
+            g.Children.Add(card);
         }
         Paint();
     }
@@ -92,7 +127,7 @@ partial class Dashboard
     void Results(int index)
     {
         var r = report;
-        if(index==0) SummaryCards();
+        if(index==0 && expert) SummaryCards();
         var g = GridFor(160);
         foreach (var (level, title) in new[] { (Status.Норма, "Без замечаний"), (Status.Внимание, "Предупреждения"), (Status.Серьёзно, "Критические"), (Status.Недоступно, "Недоступно") })
             g.Children.Add(Card(Label(title, 14, muted), Label(r.Checks.Count(x => x.Level == level).ToString(), 30, Tone(level), true)));
@@ -122,34 +157,46 @@ partial class Dashboard
     void StorageOrCrash(int i)
     {
         var name = i == 10 ? "BSOD" : "Накопители";
-        if (Rows(name).Count == 0) body.Children.Add(Card(Label(report == null ? "Сначала запустите диагностику" : report.Data.Find(b => b.Title == name)?.Error ?? "Записей нет")));
-        foreach (var r in Rows(name))
-        {
-            var head = i == 10 ? r.S("Дата") + "   •   " + r.S("Название") : r.S("Диск") + "   •   " + r.S("Модель");
-            var table = Table(); table.Columns.Add(new DataGridTextColumn { Header = i == 10 ? "Параметр" : "Показатель / SMART", Binding = new Binding("Key"), Width = new DataGridLength(2, DataGridLengthUnitType.Star) });
-            table.Columns.Add(new DataGridTextColumn { Header = "Значение", Binding = new Binding("Value"), Width = new DataGridLength(3, DataGridLengthUnitType.Star) });
-            var fields = r.ToList();
-            foreach (var key in i == 10 ? new[] { "BugCheck", "Параметр 1", "Параметр 2", "Параметр 3", "Параметр 4", "Дамп", "Связанные события" } : new[] { "Шина", "ГиБ", "°C", "Часы", "Включения", "Износ %", "Критические флаги", "Ошибки носителя", "Прочитано ТБ", "Записано ТБ" })
-                if (!r.ContainsKey(key)) fields.Add(new(key, NA));
-            table.ItemsSource = fields; table.MaxHeight = 550;
-            body.Children.Add(Card(Label(head, 18, "#A7B3FF", true), table));
-        }
-        if (i == 10 && Rows("BSOD").Any()) foreach (var b in report.Data.Where(b => b.Title == "System")) Details(b);
-        if (i == 10) body.Children.Add(Card(Label("Справочник BSOD", 18), Label(string.Join("\n", History.Codes.Select(x => $"0x{x.Key:X8}    {x.Value}")), 14, muted)));
-        else foreach (var b in report?.Data.Where(b => b.Title is "SMART" or "Разделы" or "Тома") ?? []) Details(b);
+        if (Rows(name).Count == 0) body.Children.Add(Card(Label(VisibleData.Find(b => b.Title == name)?.Error ?? "Записей нет")));
+        var data=Rows(name);
+        if(data.Count==0)return;
+        var grid=DataTable(data,i==10?["Дата","BugCheck","Название","Дамп","Конфигурация"]:["Диск","Модель","Шина","ГиБ","°C","Тома"]);
+        grid.Height=Math.Min(240,grid.Height);
+        var selected=new StackPanel();
+        grid.SelectionChanged+=(_,_)=>{
+            selected.Children.Clear();
+            if(grid.SelectedItem is not Row r)return;
+            var fields=new Row();foreach(var p in r)fields[p.Key]=p.Value;
+            foreach(var key in i==10?new[]{"BugCheck","Параметр 1","Параметр 2","Параметр 3","Параметр 4","Дамп","Связанные события"}:new[]{"Шина","ГиБ","°C","Часы","Включения","Износ %","Критические флаги","Ошибки носителя","Прочитано ТБ","Записано ТБ","Тома"})
+                fields.TryAdd(key,NA);
+            var tools=Line(Btn("Копировать",()=>CopyText(TextOf(fields))));
+            if(i==10)
+            {
+                var code=r.S("BugCheck");
+                var known=Library.Search(code).FirstOrDefault();
+                if(known!=null && code!=NA)tools.Children.Add(Btn("Статья • "+known.Hex,()=>OpenCode(known.Hex),true));
+                else tools.Children.Add(Btn("Справочник",()=>Jump(19)));
+                var match=Rows(Insights.Timeline).Find(x=>r.S("Инцидент")!=NA && x.S("Инцидент")==r.S("Инцидент"));
+                if(match!=null)fields.TryAdd("Конфигурация",match.S("Конфигурация"));
+            }
+            selected.Children.Add(Card(tools,Parameters(fields)));
+        };
+        grid.SelectedIndex=0;
+        body.Children.Add(Card(grid));body.Children.Add(selected);
+        if(i==10)body.Children.Add(Label("Без анализа дампа виновный модуль не установлен. Проверьте связанные события.",14,muted));
     }
     static DataGrid Table()
     {
         var header = new Style(typeof(DataGridColumnHeader)); header.Setters.Add(new Setter(BackgroundProperty, B("#252938"))); header.Setters.Add(new Setter(ForegroundProperty, Brushes.White)); header.Setters.Add(new Setter(PaddingProperty, new Thickness(8)));
         var cell = new Style(typeof(TextBlock)); cell.Setters.Add(new Setter(TextBlock.TextWrappingProperty, TextWrapping.Wrap)); cell.Setters.Add(new Setter(MarginProperty, new Thickness(6)));
-        var grid = new DataGrid { HeadersVisibility = DataGridHeadersVisibility.Column, ColumnHeaderStyle = header, AutoGenerateColumns = false, IsReadOnly = true, GridLinesVisibility = DataGridGridLinesVisibility.None, Background = B(panel), BorderThickness = new(0), Foreground = Brushes.White, RowBackground = B(panel), AlternatingRowBackground = B("#1D2130"), FontSize = 13, SelectionMode = DataGridSelectionMode.Single };
+        var grid = new DataGrid { EnableRowVirtualization=true, EnableColumnVirtualization=true, HeadersVisibility = DataGridHeadersVisibility.Column, ColumnHeaderStyle = header, AutoGenerateColumns = false, IsReadOnly = true, GridLinesVisibility = DataGridGridLinesVisibility.None, Background = B(panel), BorderThickness = new(0), Foreground = Brushes.White, RowBackground = B(panel), AlternatingRowBackground = B("#1D2130"), FontSize = 13, SelectionMode = DataGridSelectionMode.Single };
         grid.Resources[typeof(TextBlock)] = cell;
 
         grid.Loaded += (_, _) => { foreach (var col in grid.Columns.OfType<DataGridTextColumn>()) col.ElementStyle = cell; }; return grid;
     }
     void EventsPage()
     {
-        var rows = Rows("System").Concat(Rows("Application")).OrderByDescending(x => x.S("Дата")).ToList();
+        var rows = (page==26?Rows("Application"):Rows("System")).OrderByDescending(x => x.S("Дата")).ToList();
         var search = Input("Поиск по событиям", 90); search.Width = 185; search.Margin = new(0, 6, 12, 10);
         ComboBox Filter(string key, string prompt) => Choice([prompt, .. rows.Select(x => x.S(key)).Where(x => x != NA).Distinct().Order()], 0);
         var severity = Filter("Статус", "Важность"); var category = Filter("Категория", "Компонент"); var app = Filter("Приложение", "Приложение");
@@ -166,12 +213,12 @@ partial class Dashboard
         void Refresh()
         {
             history.Children.Clear();
-            foreach (var x in Rows("Инциденты").Where(x => EventReview.Matches(x, days.SelectedIndex, report.Time)).Reverse().Take(100))
+            foreach (var x in Rows("Инциденты").Where(x => EventReview.Matches(x, days.SelectedIndex, EventTime)).Reverse().Take(100))
                 history.Children.Add(Label("●   " + x.S("Дата") + "    " + x.S("Инцидент") + "   " + x.S("События"), 14, muted));
             details.Visibility = Visibility.Collapsed;
             bool Ok(Row r, string k, ComboBox f) => f.SelectedIndex == 0 || r.S(k) == (string)f.SelectedItem;
             grid.ItemsSource = rows.Where(r => Ok(r, "Статус", severity) && Ok(r, "Категория", category) && Ok(r, "Приложение", app) &&
-             EventReview.Matches(r, days.SelectedIndex, report.Time) && TextOf(r).Contains(search.Text, StringComparison.OrdinalIgnoreCase))
+             EventReview.Matches(r, days.SelectedIndex, EventTime) && TextOf(r).Contains(search.Text, StringComparison.OrdinalIgnoreCase))
              .GroupBy(r => string.Join("|", new[] { "Источник", "Код", "Файл", "Версия", "Модуль", "Исключение", "Устройство события", "BugCheck", "Статус", "Период", "Оценка события" }.Select(r.S))).Select(g =>
              {
                  Row r = new(); foreach (var pair in g.First()) r[pair.Key] = pair.Value; r.Put("Количество", g.Count());
@@ -190,7 +237,7 @@ partial class Dashboard
         grid.SelectionChanged += (_, _) => { if (grid.SelectedItem is Row r) { details.Visibility = Visibility.Visible; side.Text = TextOf(r); } };
         foreach (var f in new[] { severity, category, app, days }) f.SelectionChanged += (_, _) => Refresh();
         search.TextChanged += (_, _) => Refresh(); Refresh();
-        body.Children.Add(Card(Label(report.Days == 0 ? History.All+" • "+History.Limits : $"Фильтры применяются к собранным данным за {report.Days} дн.", 14, muted), Line(search, days, severity, category, app), layout));
+        body.Children.Add(Card(Label(EventDays == 0 ? History.All+" • "+History.Limits : $"Фильтры применяются к собранным данным за {EventDays} дн.", 14, muted), Line(search, days, severity, category, app), layout));
         body.Children.Add(Label("Последние 100 инцидентов перезапуска • полная выборка в разделе «Хронология»", 16));
         if (Rows("Инциденты").Count == 0) body.Children.Add(Label("Нет записей за выбранный период", 14, muted));
         body.Children.Add(history);

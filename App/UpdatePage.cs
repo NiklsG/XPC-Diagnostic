@@ -45,7 +45,7 @@ partial class Dashboard
         updateStatus = Label("", 14, muted);
         manualCheck = Btn("Проверить обновления", () => _ = CheckUpdates(true), true);
         Badge();
-        return Card(Label("Обновления", 19), auto, preview, updateStatus, Line(manualCheck,
+        return Card(Label("Обновления", 19), Label("Канал • стабильные выпуски и, по выбору, тестовые версии",14,muted), auto, preview, updateStatus, Line(manualCheck,
             Btn("Журнал обновлений", () =>
             {
                 if (File.Exists(UpdateLog.FileName)) Open(UpdateLog.FileName);

@@ -1,8 +1,11 @@
+if (args.Contains("--bench")) { Dashboard.MeasurePerformance(); return; }
 if (args.Contains("--portable")) { Portable.Check(); return; }
+if (args.Contains("--walk")) { Dashboard.LiveChecks(true); return; }
 if (args.Contains("--live")) { Dashboard.LiveChecks(); return; }
 int n = 0;
 void Assert(bool ok, string name) { if (!ok) throw new Exception(name); n++; }
 if (args.Contains("--github")) { Console.WriteLine((await Releases.Latest(true))?.Tag ?? "No newer version"); return; }
+await Dashboard.ModelChecks(Assert,args.Contains("--sections"));
 await PreviewChecks.Run(Assert);
 await HistoryChecks.Run(Assert);
 if(args.Contains("--history"))
@@ -330,17 +333,30 @@ Thread ui = new(() =>
             {
                 typeof(Dashboard).GetField("expert", flags).SetValue(window, expert);
                 typeof(Dashboard).GetField("report", flags).SetValue(window, snapshot);
-                for (int i = 0; i < 19; i++)
+                for (int i = 0; i < 33; i++)
                 {
                     show.Invoke(window, [i]);
                     var root = (System.Windows.FrameworkElement)((System.Windows.Controls.Viewbox)window.Content).Child;
-                    foreach (double factor in new[] { 1, 1.25, 1.5, 1.75 })
+                    foreach (double factor in new[] { 1, 1.25, 1.5, 1.75, 2 })
                     {
                         int w = (int)(1920 / factor), h = (int)(1080 / factor);
+                        if(args.Contains("--matrix") && expert && snapshot!=null)
+                            foreach(var (width,height) in new[]{(1280,720),(1366,768),(1920,1080),(2560,1440),(3840,2160)})
+                            {
+                                root.Width=Math.Max(840,width/factor);root.Height=Math.Max(540,height/factor);
+                                var size=new System.Windows.Size(root.Width,root.Height);
+                                root.Measure(size);root.Arrange(new System.Windows.Rect(size));root.UpdateLayout();
+                                for(int pass=0;pass<6&&!root.IsArrangeValid;pass++)
+                                {
+                                    root.Measure(size);root.Arrange(new System.Windows.Rect(size));root.UpdateLayout();
+                                }
+                                Assert(root.IsArrangeValid,$"arrange {i} {width} {factor}");
+                            }
                         root.Width = w; root.Height = h;
                         root.Measure(new System.Windows.Size(w, h)); root.Arrange(new System.Windows.Rect(0, 0, w, h)); root.UpdateLayout();
-                        if (args.Contains("--render") && !expert && factor == 1.5 && ((snapshot == null && i == 0) || (snapshot != null && i is 2 or 4)))
+                        if (args.Contains("--render") && expert && factor == 1.5 && snapshot != null)
                         {
+                            window.PrepareScreenshot();root.UpdateLayout();
                             var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
                             bmp.Render(root);
                             var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder(); encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
@@ -349,6 +365,7 @@ Thread ui = new(() =>
                     }
                 }
             }
+        window.CheckArchive(simulated,Assert);
         window.Close();
     }
     catch (Exception e) { failure = e; }

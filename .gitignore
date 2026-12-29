@@ -101,3 +101,5 @@ id_ed25519*
 *.local.*
 /XPC_Diagnostic_*/
 /.xpc-tools/
+
+!App/Knowledge/bugchecks.v1.json

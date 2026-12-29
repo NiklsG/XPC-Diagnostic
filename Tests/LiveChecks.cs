@@ -5,7 +5,7 @@ using System.Diagnostics;
 using System.Windows.Media;
 partial class Dashboard
 {
-    internal static void LiveChecks()
+    internal static void LiveChecks(bool walk=false)
     {
         Exception failure = null;
         var thread = new Thread(() =>
@@ -17,7 +17,7 @@ partial class Dashboard
             async void Run(object sender, EventArgs args)
             {
                 w.ContentRendered -= Run;
-                try { await w.Exercise(); } catch (Exception ex) { failure = ex; } finally { w.Close(); }
+                try { if(walk)await w.Walk();else await w.Exercise(); } catch (Exception ex) { failure = ex; } finally { w.Close(); }
             }
             app.Run(w);
         });

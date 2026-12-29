@@ -1,0 +1,7 @@
+Bug Check Code Reference — Microsoft, contributors to MicrosoftDocs/windows-driver-docs
+https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/bug-check-code-reference2
+https://github.com/MicrosoftDocs/windows-driver-docs/blob/staging/windows-driver-docs-pr/debugger/bug-check-code-reference2.md
+Source license: https://github.com/MicrosoftDocs/windows-driver-docs/blob/staging/LICENSE
+Creative Commons Attribution 4.0 International: https://creativecommons.org/licenses/by/4.0/
+
+XPC Diagnostic, Tsukuyomi, 2026-12-29. Adaptation of the index into structured code/name/link entries with Russian summaries and navigation categories. Categories and recommendations are editorial and do not imply endorsement by Microsoft. This notice applies to the referenced documentation and does not change the license of the application.

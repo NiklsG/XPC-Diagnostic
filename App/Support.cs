@@ -20,6 +20,12 @@ partial class Dashboard
                 panel.Children.Add(Label(priority, 14, tone, true)); panel.Children.Add(Label(tip.S("Обнаружено"), 19, "#FFFFFF", true));
                 panel.Children.Add(Label(tip.S("Действия"), 16));
                 if (expert) foreach (var k in new[] { "Основание", "Почему важно", "Последствия", "Уверенность" }) panel.Children.Add(Label(k + "   ·   " + tip.S(k), 14, muted));
+                if(expert)
+                {
+                    var finding=report.Checks.Find(f=>f.Title==tip.S("Обнаружено"));
+                    if(finding!=null)panel.Children.Add(Label("Гипотезы • "+finding.Causes,14,muted));
+                    panel.Children.Add(Line(Btn("Копировать",()=>CopyText(TextOf(tip))),Btn("Результаты",()=>ShowPage(24))));
+                }
                 body.Children.Add(Card(panel));
             }
             return;

@@ -29,13 +29,20 @@ static class BugChecks
         [0x13A]=("KERNEL_MODE_HEAP_CORRUPTION","Диспетчер кучи ядра обнаружил повреждение","Память","Тип нарушения|Адрес кучи|Адрес обнаружения"),
         [0x154]=("UNEXPECTED_STORE_EXCEPTION","Компонент хранилища памяти ядра получил неожиданное исключение","Windows","Контекст хранилища|Информация об исключении")
     };
-    public static readonly Dictionary<uint,string> Names = guide.ToDictionary(x=>x.Key,x=>x.Value.name);
+    public static readonly Dictionary<uint,string> Names = Library.All.ToDictionary(x=>x.code,x=>x.name);
+    internal static string Parameters(uint code) => guide.TryGetValue(code,out var g) ?
+        string.Join("\n", g.args.Split('|').Select((s,i)=>$"P{i+1}   {(s==""?"не уточнено":s)}")) : "Для этого кода нет проверенной локальной расшифровки параметров.";
     public static void Describe(Row r, ulong code, ulong p)
     {
         r["Справочник"] = Reference;
         if (code > uint.MaxValue || !guide.TryGetValue((uint)code,out var item))
         {
             foreach (var k in new[]{"Название","Расшифровка","Возможные причины","Подсистемы"}) r[k]=NA;
+            if (code <= uint.MaxValue && Library.ById.TryGetValue((uint)code,out var article))
+            {
+                r["Название"]=article.name; r["Расшифровка"]=article.summary;
+                r["Справочник"]=article.Url; r["Проверить"]=article.Action; return;
+            }
             r["Проверить"]="Сверить код и дамп в WinDbg"; return;
         }
         r["Название"]=item.name; r["Подсистемы"]=item.area;

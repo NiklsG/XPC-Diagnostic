@@ -70,20 +70,8 @@ static class Configurations
     }
     public static Observation Import(string path)
     {
-        using var file=File.OpenRead(path);
-        if(file.Length>128*1024*1024) throw new InvalidDataException("Предел импорта — 128 МиБ");
-        using var doc=JsonDocument.Parse(file);
-        var root=doc.RootElement;
-        var blocks=new List<Block>();
-        foreach(var b in root.GetProperty("Data").EnumerateArray())
-        {
-            var title=b.GetProperty("Title").GetString();
-            if(title is null || title==Comparison || title==Changes) continue;
-            var rows=b.GetProperty("Rows").Deserialize<List<Row>>() ?? [];
-            if(rows.Any(r=>r==null)) throw new InvalidDataException();
-            blocks.Add(new(title,rows,b.TryGetProperty("Error",out var err)?err.GetString():null));
-        }
-        return Capture(blocks,root.GetProperty("Time").GetDateTime());
+        var r=SavedReport.Read(path).Data;
+        return Capture(r.Data,r.Time);
     }
     public static List<Observation> Load(string folder)
     {

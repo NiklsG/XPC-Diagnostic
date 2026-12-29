@@ -6,6 +6,13 @@ using System.Runtime.InteropServices;
 
 sealed class Preferences
 {
+    public bool Compact {get;set;}
+    public bool Dense {get;set;}
+    public int Scale {get;set;} = 1;
+    public int Home {get;set;}
+    public int ChartSize {get;set;} = 1;
+    public List<uint> Stars {get;set;} = [];
+    public List<uint> Recent {get;set;} = [];
     public bool Direct { get; set; } = true;
     public bool Automatic { get; set; } = true;
     public bool Preview { get; set; }
@@ -34,7 +41,7 @@ partial class Dashboard
     string OptionsPath => Path.Combine(Path.GetDirectoryName(preference), "options.json");
     void LoadOptions()
     {
-        try { prefs = Preferences.Load(OptionsPath); }
+        try { prefs = Preferences.Load(OptionsPath); prefs.Stars??=[]; prefs.Recent??=[]; }
         catch { prefs = new() { Direct = false, Automatic = false }; stage.Text = "Не удалось прочитать настройки"; }
         foreach (var (box, value) in new[] { (html,prefs.Html), (json,prefs.Json), (zip,prefs.Zip), (startup,prefs.Startup), (processNames,prefs.Processes) })
         {
@@ -99,7 +106,7 @@ partial class Dashboard
         if (expert) options.Add("Сохранить расширенный отчёт");
         int selected = Notice("Диагностика завершена!",
             $"Проверок выполнено: {r.Checks.Count(x => x.Completed)} из {r.Checks.Count}.\nБез замечаний: {N(Status.Норма)}.\nПредупреждений: {N(Status.Внимание)}.\nКритических проблем: {N(Status.Серьёзно)}.\nНедоступных проверок: {N(Status.Недоступно)}.\nПропущено: {N(Status.Пропущено)}. Не поддерживается: {N(Status.НеПоддерживается)}. Требуют разрешения: {N(Status.Разрешение)}.\n\nСохраните диагностический отчёт и отправьте его специалисту технической поддержки XPC.", options.ToArray());
-        if (selected == 1) { ShowPage(expert ? 3 : 0); scroll.ScrollToEnd(); }
+        if (selected == 1) { ShowPage(expert ? 24 : 0); if(!expert)scroll.ScrollToEnd(); }
         if (selected is 0 or 3) SaveJson(r, selected == 3, choose);
     }
     void SaveJson(Report r, bool extended, Func<SaveFileDialog,bool> choose)
