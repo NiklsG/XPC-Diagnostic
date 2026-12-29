@@ -42,7 +42,7 @@ record Report(string Order, string Comment, string Mode, int Days, DateTime Time
     public string SchemaVersion => "1.2.3";
     public string ReportMode { get; init; } = "Расширенный";
     public string Summary => Export.Summary(this);
-    public object SensorQuality => new { HardwareDiagnostics.SensorCount, HardwareDiagnostics.AvailableCount, HardwareDiagnostics.ReliableCount, HardwareDiagnostics.SuspiciousCount, HardwareDiagnostics.MissingCount };
+    public object SensorQuality => new { HardwareDiagnostics.SensorCount, HardwareDiagnostics.AvailableCount, HardwareDiagnostics.ReceivedCount, HardwareDiagnostics.UnsupportedCount, HardwareDiagnostics.ReliableCount, HardwareDiagnostics.SuspiciousCount, HardwareDiagnostics.MissingCount };
     public bool DirectPolling { get; init; } = Hardware.Enabled;
     public Snapshot HardwareDiagnostics { get; init; } = Hardware.State;
     public Guid ReportId { get; init; } = Guid.NewGuid();

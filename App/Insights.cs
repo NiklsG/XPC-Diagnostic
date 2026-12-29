@@ -33,15 +33,17 @@ static class Insights
             string impact = f.Id switch { "SPACE" => "Может не хватить места для обновлений", "HEALTH" or "SMART" => "Риск потери данных", "DRV" or "PNP" => "Часть функций устройства недоступна", "NET" => "Перерывы связи", _ when f.Id.StartsWith("TEMP") => "Возможно снижение частот", _ => "Возможны повторные сбои" };
             Add(f.Level == Status.Серьёзно ? "Критическая проблема" : "Требуется внимание", f.Title, f.Value + " • " + f.Description, f.Causes, impact, f.Advice, "Состояние зафиксировано, причина требует проверки");
         }
-        foreach (var a in alerts.Where(x => x.S("Источник") is "CPU-Z" or "GetPerformanceInfo" or "HWiNFO" && x.S("Параметр") != "Сведения"))
+        foreach (var f in checks.Where(f => f.Level == Status.История))
+            Add("Исторические события", f.Title, f.Description, "Записи журнала", "Текущий сбой не подтверждён", "При повторении: " + f.Advice, "По журналу");
+        foreach (var a in alerts.Where(x => x.S("Источник") is "CPU-Z" or "GetPerformanceInfo" or "HWiNFO" && (x.S("Параметр") != "Сведения" || x.S("Значение").StartsWith("Одноканальный"))))
         {
             var single = a.S("Источник") == "CPU-Z";
-            Add(single ? "Рекомендуемая оптимизация" : "Требуется внимание", a.S("Значение"), a.S("Источник"), single ? "Ограничена пропускная способность" : "Проверьте запас памяти и журнал", "Возможны задержки или ошибки", single ? "Сверьте расположение модулей с руководством платы." : "Сопоставьте с нагрузкой и повторите проверку памяти.", "По данным источника");
+            Add(single ? "Рекомендуемая оптимизация" : "Требуется внимание", single ? "Одноканальный режим" : a.S("Значение"), a.S("Источник"), single ? "Ограничена пропускная способность" : "Проверьте запас памяти и журнал", "Возможны задержки или ошибки", single ? a.S("Значение") : "Сопоставьте с нагрузкой и повторите проверку памяти.", "По данным источника");
         }
         if (pressure.N("Пик ОЗУ %") >= 90 && pressure.N("Подряд при ≥90 % и <1 ГиБ")<7 && checks.Any(c => c.Id == "RAM" && c.Level == Status.Норма)) Add("Информационное сообщение", "Высокий пик ОЗУ", pressure.S("Пик ОЗУ %") + " %", "Нет устойчивого дефицита за интервал", "Возможна временная нагрузка", "Проверьте доступную память во время работы.", "Ограниченная");
-        return rows.OrderBy(x => Array.IndexOf(new[] { "Критическая проблема", "Требуется внимание", "Рекомендуемая оптимизация", "Информационное сообщение" }, x.S("Приоритет"))).ToList();
+        return rows.OrderBy(x => Array.IndexOf(new[] { "Критическая проблема", "Требуется внимание", "Рекомендуемая оптимизация", "Информационное сообщение", "Исторические события" }, x.S("Приоритет"))).ToList();
     }
-    public static List<Finding> Build(List<Block> data, Snapshot snap,string folder=null,CancellationToken token=default)
+    public static List<Finding> Build(List<Block> data, Snapshot snap,string folder=null,CancellationToken token=default,int days=0)
     {
         List<Row> Get(string key) => data.Find(b => b.Title == key)?.Rows ?? [];
         var samples = Get("Датчики"); var pressure = Pressure(samples);
@@ -64,7 +66,7 @@ static class Insights
             gpu.Add(new() { ["Адаптер"] = channel.Model, ["Канал"] = channel.Name, ["Тип"] = channel.SensorType, ["Значение"] = Val(channel.Value), ["Статус"] = channel.QualityStatus, ["Источник"] = channel.Source, ["Время"] = channel.Measured.ToString("s") });
         }
         data.Add(new("Датчики GPU", gpu));
-        var checks = Rules.Analyze(data);
+        var checks = Rules.Analyze(data, days);
         data.Add(new("Текущая диагностика",checks.Where(f=>f.Level>=Status.Внимание && !f.Id.StartsWith("LOG-")).Select(f=>new Row {
             ["Показатель"]=f.Title,["Значение"]=f.Value,["Актуальность"]=f.Id is "PNP" or "DRV" || f.Level==Status.Серьёзно && f.Id is "HEALTH" or "SMART" ? Incidents.Active:"Предупреждение",
             ["Основание"]=f.Description,["Уверенность"]="Высокая для измерения • причина требует проверки",["Действия"]=f.Advice }).ToList()));

@@ -4,8 +4,8 @@ using System.Text.Json.Serialization;
 static class Export
 {
     static string E(string s) => System.Net.WebUtility.HtmlEncode(s);
-    public static string Summary(Report r) => $"Замечаний: {r.Checks.Count(x => x.Level >= Status.Внимание)}   •   Недоступно правил: {r.Checks.Count(x => x.Level == Status.Недоступно)}";
-    public static string Brief(Report r) => $"XPC {r.AppVersion} • {r.Time:g} • {r.Mode} • {(r.Days == 0 ? "Вся доступная история Windows" : r.Days + " дн.")}\nЗаказ {r.Order} • {r.Comment}\n{Summary(r)}\n" + string.Join("\n", r.Data.Where(b => b.Title is "Процессор" or "Видеокарта" or "Накопители" or "Память").SelectMany(b => b.Rows.Select(x => b.Title + " • " + (b.Title == "Память" ? x.S("ГиБ") + " ГиБ" : x.S("Модель"))))) + "\n" + string.Join("\n", r.Checks.Where(x => x.Level >= Status.Внимание).Select(x => x.Title + " • " + x.Value + " • " + x.Advice));
+    public static string Summary(Report r) => $"Замечаний: {r.Checks.Count(x => x.Level >= Status.Внимание)}   •   История: {r.Checks.Count(x => x.Level == Status.История)}   •   Информация: {r.Checks.Count(x => x.Level == Status.Информация)}   •   Недоступно правил: {r.Checks.Count(x => x.Level == Status.Недоступно)}";
+    public static string Brief(Report r) => $"XPC {r.AppVersion} • {r.Time:g} • {r.Mode} • {(r.Days == 0 ? "Вся доступная история Windows" : r.Days + " дн.")}\nЗаказ {r.Order} • {r.Comment}\n{Summary(r)}\n" + string.Join("\n", r.Data.Where(b => b.Title is "Процессор" or "Видеокарта" or "Накопители" or "Память").SelectMany(b => b.Rows.Select(x => b.Title + " • " + (b.Title == "Память" ? x.S("ГиБ") + " ГиБ" : x.S("Модель"))))) + "\n" + string.Join("\n", r.Checks.Where(x => x.Level >= Status.Внимание || x.Level is Status.История or Status.Информация).Select(x => x.State + " • " + x.Title + " • " + x.Description + " • " + x.Value + " • " + x.Advice));
     public static string Html(Report r)
     {
         StringBuilder b = new("""
@@ -35,7 +35,7 @@ dd{margin:0}body{overflow-wrap:anywhere}article{border-left:4px solid #94a3b8}.s
             b.Append("</details>");
         }
         b.Append("<h2>Конфигурация и измерения</h2>");
-        b.Append($"<p>{E(r.ReportMode)} • датчиков {r.HardwareDiagnostics.SensorCount}, доступны {r.HardwareDiagnostics.AvailableCount}, достоверны {r.HardwareDiagnostics.ReliableCount}, сомнительны {r.HardwareDiagnostics.SuspiciousCount}, недоступны {r.HardwareDiagnostics.MissingCount}</p>");
+        b.Append($"<p>{E(r.ReportMode)} • {E(r.HardwareDiagnostics.CountsText())}</p>");
         if (r.ReportMode == "Расширенный") b.Append("<details><summary>Исходные показания</summary><pre>" + E(r.HardwareDiagnostics.Text()) + "</pre></details>");
         foreach (var part in r.Data.OrderByDescending(x => x.Title == Insights.Advice))
         {
@@ -59,6 +59,11 @@ dd{margin:0}body{overflow-wrap:anywhere}article{border-left:4px solid #94a3b8}.s
         foreach (var b in r.Data)
         {
             if (b.Title is Applications.Details or "Реестр устройств" or "Страницы памяти") continue;
+            if (b.Title == "Вентиляторы")
+            {
+                blocks.Add(b with { Rows = b.Rows.Where(row => row.S("Статус") == Quality.Valid).ToList() });
+                continue;
+            }
             if (b.Title == "Датчики")
             {
                 var rows = new List<Row>();
@@ -79,7 +84,7 @@ dd{margin:0}body{overflow-wrap:anywhere}article{border-left:4px solid #94a3b8}.s
             blocks.Add(b);
         }
         var snap = r.HardwareDiagnostics;
-        return r with { ReportMode = "Стандартный", Data = blocks, HardwareDiagnostics = snap with { Sensors = snap.Sensors.Select(c => c with { RawValue = null }).ToArray() } };
+        return r with { ReportMode = "Стандартный", Data = blocks, HardwareDiagnostics = snap with { Sensors = snap.Sensors.Select(c => c with { RawRedacted = c.Received && !c.Available, RawValue = null }).ToArray() } };
     }
     public static void Save(Report r, string folder, bool html, bool json, bool zip, bool extended = false)
     {

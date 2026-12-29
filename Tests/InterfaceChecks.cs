@@ -87,6 +87,26 @@ partial class Dashboard
         prefs.Compact=true;ShowPage(19);await Task.Delay(150);
         if(sidebar.Width>=100)throw new Exception("compact rail");
         OpenCode("0x124");if(articleId!=0x124)throw new Exception("jump to article");
+        bool found=false;
+        _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>
+        {
+            var popup=OwnedWindows.Cast<Window>().Single();
+            try
+            {
+                Desc<TextBox>(popup).First().Text="0x00000124";
+                found=Desc<ListBox>(popup).Single().Items.Cast<string>().Any(s=>s.Contains("WHEA_UNCORRECTABLE"));
+            }
+            finally { popup.Close(); }
+        }));
+        Search();
+        if(!found)throw new Exception("Global search");
+        prefs.Stars=[0x124];bookSearch="";bookArea=1;ShowPage(19);await Task.Delay(150);
+        var articles=Desc<ListBox>(body).Single();
+        if(articles.Items.Count!=1 || articles.SelectedItem is not Article {code:0x124})throw new Exception("Favorites");
+        var area=Library.ById[0x124].category;
+        Desc<ComboBox>(body).Single().SelectedIndex=area+3;
+        if(articles.Items.Count!=Library.All.Count(a=>a.category==area))throw new Exception("Category filter");
+        Console.WriteLine("OK search, favorites, category");
         expert=false;ShowPage(0);if(sidebar.IsVisible)throw new Exception("simple mode");
         Console.WriteLine("WALK PASS");
     }

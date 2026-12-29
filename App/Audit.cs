@@ -2,7 +2,9 @@ using System.Runtime.InteropServices;
 using LibreHardwareMonitor.Hardware;
 record Channel(string HardwareType, string SensorType, string SensorIdentifier, string Name, double? Value, string Source, string Reason)
 {
-    public bool Available { get; init; } = Value != null;
+    public bool Available => Value is double v && double.IsFinite(v);
+    public bool RawRedacted { get; init; }
+    public bool Received => Available || RawRedacted || RawValue is double raw && double.IsFinite(raw);
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public double? RawValue { get; init; } = Value;
     public string QualityStatus { get; init; } = Value.HasValue ? Quality.Valid : NA;
     public string Model { get; init; }
@@ -15,15 +17,18 @@ record Snapshot(string Library, string Initialization, string Driver, string Res
     public Dictionary<string, string> ModuleStatus { get; init; } = new();
     public int SensorCount => Sensors.Length;
     public int AvailableCount => Sensors.Count(x => x.Available);
-    public int ReliableCount => Sensors.Count(x => x.Value != null && x.QualityStatus == Quality.Valid);
-    public int SuspiciousCount => AvailableCount - ReliableCount;
-    public int MissingCount => SensorCount - AvailableCount;
+    public int ReliableCount => Sensors.Count(x => x.Available && x.QualityStatus == Quality.Valid);
+    public int ReceivedCount => Sensors.Count(x => x.Received);
+    public int SuspiciousCount => ReceivedCount - ReliableCount;
+    public int UnsupportedCount => Sensors.Count(x => !x.Received && x.QualityStatus == Quality.Unsupported);
+    public int MissingCount => SensorCount - ReceivedCount - UnsupportedCount;
+    public string CountsText() => $"Всего датчиков {SensorCount} • с показаниями {ReceivedCount} (достоверные {ReliableCount}, сомнительные {SuspiciousCount}) • без показаний {MissingCount} • не поддерживаются {UnsupportedCount}";
     public string Text() => string.Join(Environment.NewLine, new[]{
   "XPC Diagnostic "+Core.Version+"   "+Updated.ToString("s"),
   "LibreHardwareMonitorLib "+Library+" • "+Initialization,"PawnIO • "+Driver,"Ресурсы • "+Resources,
   "Устройство • "+PawnIO?.Version+" • "+PawnIO?.Interface+" • Win32 "+PawnIO?.OpenError,
   string.Join(", ",ModuleStatus.Select(p=>p.Key+" • "+p.Value)),
-  $"С показаниями {AvailableCount} из {SensorCount} • проверено {ReliableCount} • сомнительно {SuspiciousCount} • отсутствует {MissingCount}",
+  CountsText(),
   "Ошибки • "+(Errors.Length==0?"нет зарегистрированных":string.Join("; ",Errors)),
   "Оборудование",string.Join("\n",Devices),"HardwareType | SensorType | SensorIdentifier | Название | Значение | Источник | Причина"
  }.Concat(Sensors.Select(s => $"{s.HardwareType} | {s.SensorType} | {s.SensorIdentifier} | {s.Name} | {s.RawValue?.ToString("G6") ?? "null"} | {s.Source} | {s.QualityStatus} • {s.Role} {s.Reason}")));

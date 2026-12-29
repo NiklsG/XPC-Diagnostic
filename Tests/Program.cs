@@ -73,7 +73,7 @@ Assert(whea.S("WHEA RAM").Contains("ECC"), "ECC event");
 Channel TestChannel(string name, string type, double? value) => Quality.Evaluate(new("SuperIO", type, "/io/0", name, value, "LHM", ""), "NCT6798", "Intel B760", DateTime.Now);
 foreach (var v in new[] { -2d, 9d }) Assert(TestChannel("Temperature #2", "Temperature", v).QualityStatus == Quality.Invalid, "floating temperature");
 var high = TestChannel("Vcore", "Voltage", 2.608);
-Assert(high.RawValue == 2.608 && high.Value == null && high.Available, "vcore");
+Assert(high.RawValue == 2.608 && high.Value == null && !high.Available && high.Received, "vcore");
 Assert(TestChannel("Fan #2", "Fan", 400).Role == "Неопознанный канал" && TestChannel("CPU_OPT", "Fan", 0).Value == 0, "fan mapping");
 Assert(Quality.Fan("CHA_FAN2", false) == "CHA FAN" && Quality.Fan("CPU FAN", false) == "CPU FAN" && Quality.Fan("AIO_PUMP", false) == "AIO PUMP", "headers");
 var groupsTest = Applications.Group([new() { ["PID"] = "1", ["Процесс"] = "app", ["Файл"] = "1", ["Private WS МиБ"] = "10" }, new() { ["PID"] = "2", ["Процесс"] = "app", ["Parent"] = "1", ["Private WS МиБ"] = "20" }, new() { ["PID"] = "3", ["Процесс"] = "app", ["Файл"] = "2", ["Private WS МиБ"] = "8" }]);
@@ -110,7 +110,7 @@ List<Block> data = [
 Status Level(string id) => Rules.Analyze(data).Single(f => f.Id == id).Level;
 foreach (string key in new[] { "RAM", "DRV", "PAGE" }) Assert(Level(key) == Status.Внимание, key);
 Assert(Level("SPACE") == Status.Серьёзно, "space");
-Assert(Level("LOG-BSOD") == Status.Норма, "undated historical BSOD is not current");
+Assert(Level("LOG-BSOD") == Status.История, "undated historical BSOD is not current");
 Assert(Level("SMART") == Status.Норма, "smart");
 Assert(Level("TEMP-CPU") != Status.Внимание, "spike");
 foreach (var sample in data[^1].Rows) sample["CPU °C"] = "100";
@@ -232,8 +232,9 @@ Assert(diagnostic.SensorCount == 2 && diagnostic.AvailableCount == 1 && diagnost
 Assert(diagnostic.Text().Contains("Win32 2") && diagnostic.Text().Contains("IntelMSR.IsLoaded = false"), "SCM running without interface");
 var captured = demo with { HardwareDiagnostics = diagnostic, DirectPolling = true };
 var suspicious = captured with { HardwareDiagnostics = diagnostic with { Sensors = [high] } };
+StableChecks.Run(Assert, captured, high);
 var compact = Export.ForExport(suspicious, false);
-Assert(compact.HardwareDiagnostics.AvailableCount == 1 && compact.HardwareDiagnostics.SuspiciousCount == 1 && !System.Text.Json.JsonSerializer.Serialize(compact).Contains("2.608") && Export.ForExport(suspicious, true).HardwareDiagnostics.Sensors[0].RawValue == 2.608, "two reports");
+Assert(compact.HardwareDiagnostics.AvailableCount == 0 && compact.HardwareDiagnostics.SuspiciousCount == 1 && !System.Text.Json.JsonSerializer.Serialize(compact).Contains("2.608") && Export.ForExport(suspicious, true).HardwareDiagnostics.Sensors[0].RawValue == 2.608, "two reports");
 foreach (var sample in new[] { compact, captured })
 {
     using var document = System.Text.Json.JsonDocument.Parse(Export.Serialize(sample));

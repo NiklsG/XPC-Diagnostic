@@ -105,7 +105,7 @@ partial class Dashboard
         var options = new List<string> { "Сохранить отчёт", "Посмотреть результаты", "Закрыть" };
         if (expert) options.Add("Сохранить расширенный отчёт");
         int selected = Notice("Диагностика завершена!",
-            $"Проверок выполнено: {r.Checks.Count(x => x.Completed)} из {r.Checks.Count}.\nБез замечаний: {N(Status.Норма)}.\nПредупреждений: {N(Status.Внимание)}.\nКритических проблем: {N(Status.Серьёзно)}.\nНедоступных проверок: {N(Status.Недоступно)}.\nПропущено: {N(Status.Пропущено)}. Не поддерживается: {N(Status.НеПоддерживается)}. Требуют разрешения: {N(Status.Разрешение)}.\n\nСохраните диагностический отчёт и отправьте его специалисту технической поддержки XPC.", options.ToArray());
+            $"Проверок выполнено: {r.Checks.Count(x => x.Completed)} из {r.Checks.Count}.\nИстория: {N(Status.История)}. Информация: {N(Status.Информация)}.\nБез замечаний: {N(Status.Норма)}.\nПредупреждений: {N(Status.Внимание)}.\nКритических проблем: {N(Status.Серьёзно)}.\nНедоступных проверок: {N(Status.Недоступно)}.\nПропущено: {N(Status.Пропущено)}. Не поддерживается: {N(Status.НеПоддерживается)}. Требуют разрешения: {N(Status.Разрешение)}.\n\nСохраните диагностический отчёт и отправьте его специалисту технической поддержки XPC.", options.ToArray());
         if (selected == 1) { ShowPage(expert ? 24 : 0); if(!expert)scroll.ScrollToEnd(); }
         if (selected is 0 or 3) SaveJson(r, selected == 3, choose);
     }

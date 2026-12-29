@@ -55,7 +55,7 @@ static class Sensors
         foreach (var s in sensors)
         {
             var id = s.S("Identifier"); string device = id.Contains("cpu") ? "CPU" : id.Contains("gpu") ? "GPU" : "";
-            if (Quality.Evaluate(new(device == "" ? "SuperIO" : device, s.S("SensorType"), id, s.S("Name"), s.N("Value"), "WMI", ""), "WMI", "", DateTime.Now).Value == null) continue;
+            if (Quality.Evaluate(new(device switch { "CPU" => "Cpu", "GPU" => "Gpu", _ => "SuperIO" }, s.S("SensorType"), id, s.S("Name"), s.N("Value"), "WMI LibreHardwareMonitor", ""), "WMI", "", DateTime.Now).Value == null) continue;
             RamLive.Channel(r, s.S("Name"), s.S("SensorType"), s.N("Value"), id);
             if (device == "") continue;
             var name = s.S("Name");

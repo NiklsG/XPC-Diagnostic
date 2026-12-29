@@ -12,10 +12,34 @@ static class Devices
                 r["Версия"] = d.S("Версия"); r["Дата драйвера"] = d.S("Дата"); if (r.S("Производитель") == NA) r["Производитель"] = d.S("Производитель");
             }
             r["Hardware ID"] = r.S("Hardware ID").Split(", ")[0];
-            r["Виртуальное"] = Val(Regex.IsMatch(r.S("Устройство") + " " + r.S("Служба"), "(?i)virtual|vpn|wintun|wireguard|hyper-v|vmware|vbox|tap-windows"));
-            r["Состояние"] = Classify(r);
+            Describe(r);
         }
         return rows;
+    }
+    internal static void Describe(Row r)
+    {
+        string id = r.S("Hardware ID");
+        bool virtualDevice = Regex.IsMatch(r.S("Устройство") + " " + r.S("Служба") + " " + id,
+            @"(?i)virtual|vpn|wintun|wireguard|hyper-v|vmware|vbox|tap-windows|vmbus\\|ven_(15ad|80ee|1af4)");
+        bool physicalBus = Regex.IsMatch(id, @"(?i)^(PCI|USB|HDAUDIO)\\");
+        r["Виртуальное"] = virtualDevice ? "Да" : physicalBus ? "Нет" : NA;
+        r["Тип подключения"] = virtualDevice ? "Вероятно виртуальное" : physicalBus ? "Аппаратная шина" : "Не определено";
+        r["Состояние"] = Classify(r);
+        string role = r.S("Класс").ToLowerInvariant() switch
+        {
+            "display" => "Графика и ускорение",
+            "net" => "Сетевое подключение",
+            "media" or "audioendpoint" => "Звук и мультимедиа",
+            "scsiadapter" or "hdc" or "diskdrive" => "Доступ к накопителям",
+            "keyboard" or "mouse" or "hidclass" => "Устройства ввода",
+            "usb" => "Подключение USB",
+            _ when Regex.IsMatch(id, @"(?i)CC_02") => "Вероятно сеть",
+            _ when Regex.IsMatch(id, @"(?i)CC_03") => "Вероятно графика",
+            _ => "Назначение неизвестно"
+        };
+        r["Назначение"] = role;
+        r["Возможное влияние"] = Analysis.Problem(r) ? role + " • функции могут быть недоступны. Сверьте Hardware ID с сайтом производителя."
+            : r.N("Код") == 22 ? "Отключено, проверьте необходимость устройства" : "Влияние не установлено";
     }
     public static string Classify(Row r) => r.S("Есть") == "Нет" || r.N("Код") == 45 ? "Нет в системе" : r.N("Код") switch
     {

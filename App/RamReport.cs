@@ -1,5 +1,11 @@
 static class RamReport
 {
+    internal static string SingleChannel(int count) => "Одноканальный режим. " + (count switch
+    {
+        1 => "Установлен один модуль. Для двух каналов нужен совместимый второй модуль или комплект из двух модулей.",
+        > 1 => "Проверьте расположение модулей по руководству материнской платы.",
+        _ => "Количество модулей неизвестно. Уточните конфигурацию памяти."
+    });
     public const string Prefix = "ОЗУ • ", General = "Общая информация", Modules = "Установленные модули", Timings = "Текущие тайминги", Profiles = "Профили JEDEC/XMP/EXPO", Controller = "Контроллер памяти", Monitor = "Мониторинг", Alerts = "Диагностические предупреждения";
     static readonly string[] Times = "tCL tRCD tRCDRD tRCDWR tRP tRAS CR tRC tRFC tRFC2 tRFC4 tREFI tRRD_S tRRD_L tFAW tWR tWTR_S tWTR_L tRTP tCWL".Split();
     const string Ready = "Данные получены";
@@ -74,7 +80,7 @@ static class RamReport
                 string unit = k switch { "ГиБ" => "ГиБ", "мВ" => "мВ", _ when k.EndsWith("MT/s") => "MT/s", _ when k.Contains("ширина", StringComparison.OrdinalIgnoreCase) => "бит", _ => "—" };
                 var v = r.GetValueOrDefault(k);
                 if (k == "Ранг") v = v switch { "1" => "Single Rank", "2" => "Dual Rank", "0" => null, _ => v };
-                details.Add(Field(r.S("Слот") + " • " + (k == "мВ" ? "Настроено" : k == "Артикул" ? "Part Number" : k), v, unit, r.GetValueOrDefault("Источник") ?? "Win32_PhysicalMemory / SMBIOS", data.Find(b => b.Title == "Память").CollectedAt.ToString("O")));
+                details.Add(Field(r.S("Слот") + " • " + (k == "SMBIOS MT/s" ? "Номинал по SMBIOS" : k == "Настроено MT/s" ? "Настроено по SMBIOS" : k == "мВ" ? "Настроено" : k == "Артикул" ? "Part Number" : k), v, unit, r.GetValueOrDefault("Источник") ?? "Win32_PhysicalMemory / SMBIOS", data.Find(b => b.Title == "Память").CollectedAt.ToString("O")));
             }
             details.Add(Field(r.S("Слот") + " • Серийный номер", null, "—", "SMBIOS", now, r.Serial == null ? NA : "Только в приложении"));
         }
@@ -130,7 +136,7 @@ static class RamReport
         if (measured is > 0 and var mhz && ddr is "DDR3" or "DDR4" or "DDR5")
         {
             var rate = mhz * 2;
-            control.Add(Field("Эффективная скорость DDR", Val(rate), "MT/s", (cur.N("MCLK") != null ? "CPU-Z" : "HWiNFO") + " • пересчёт измеренной MCLK × 2", cur.N("MCLK") != null ? stamp : live.S("Замер • MCLK МГц")));
+            control.Add(Field("Эффективная скорость DDR по замеру MCLK", Val(rate), "MT/s", (cur.N("MCLK") != null ? "CPU-Z" : "HWiNFO") + " • пересчёт измеренной MCLK × 2", cur.N("MCLK") != null ? stamp : live.S("Замер • MCLK МГц")));
             if (modules.Any(m => m.N("SMBIOS MT/s") is double n && n > 0 && Math.Abs(rate - n) > n * .01)) Note("Сведения", "Скорость отличается от SMBIOS более чем на 1 %. Скорость могла быть намеренно снижена для стабильности.", "MCLK / SMBIOS");
         }
         if (intel && cur.S("Gear") == NA && live.N("MCLK МГц") > 0 && live.N("Контроллер МГц") > 0) control.Add(Field("MCLK / контроллер", Val(Math.Round((live.N("MCLK МГц") / live.N("Контроллер МГц")).Value, 3)), "отношение", "HWiNFO • отношение измерений", live.S("Время")));
@@ -145,8 +151,9 @@ static class RamReport
         metrics.AddRange(Live(live));
         if (!metrics.Any(r => r.S("Параметр").StartsWith("ECC "))) metrics.Add(Field("ECC", null, "ошибок", "HWiNFO", live.S("Время"), slots.Length > 0 && slots.All(x => x.S("Код коррекции") == "3") ? "Не поддерживается оборудованием" : NA));
         if (!metrics.Any(r => r.S("Параметр").StartsWith("DIMM "))) metrics.Add(Field("Температуры модулей", null, "°C", "HWiNFO / LibreHardwareMonitor", live.S("Время")));
-        if (cur.N("MCLK") == null && measured == null) control.Add(Field("Эффективная скорость DDR", null, "MT/s", "CPU-Z / HWiNFO", now));
-        if (cur.S("Каналы") is "Single" or "1 x 64-bit") Note("Предупреждение", "Одноканальный режим. Сверьте размещение модулей с руководством платы.", "CPU-Z");
+        if (cur.N("MCLK") == null && measured == null) control.Add(Field("Эффективная скорость DDR по замеру MCLK", null, "MT/s", "CPU-Z / HWiNFO", now));
+        if (Regex.IsMatch(cur.S("Каналы"), @"^(Single( Channel)?|1\s*x\s*64-bit)$", RegexOptions.IgnoreCase))
+            Note(modules.Count > 1 ? "Предупреждение" : "Сведения", SingleChannel(modules.Count), "CPU-Z");
         foreach (var key in new[] { "Артикул", "Производитель", "ГиБ", "Ранг", "Тип", "SMBIOS MT/s" })
             if (modules.Select(x => x.S(key)).Where(x => x != NA).Distinct().Count() > 1) Note("Сведения", "Различия модулей • " + key, "SMBIOS");
         foreach (var group in z.Profiles.GroupBy(x => (x.S("Модуль"), x.S("Профиль"))))

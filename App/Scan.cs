@@ -91,10 +91,10 @@ static class Scan
             ["Библиотека"]=snap.Library,["Инициализация"]=snap.Initialization,["Версия PawnIO"]=driver.Version,
             ["Служба"]=driver.Service,["Интерфейс"]=driver.Interface,["Код Windows"]=Val(driver.OpenError),
             ["Модули"]=string.Join(", ",snap.ModuleStatus.Select(p=>p.Key+" • "+p.Value)),
-            ["Достоверных"]=Val(snap.ReliableCount),["Сомнительных"]=Val(snap.SuspiciousCount),["Недоступных"]=Val(snap.MissingCount),["Каналов с данными"]=$"{snap.AvailableCount} из {snap.SensorCount}",
+            ["Достоверных"]=Val(snap.ReliableCount),["Сомнительных"]=Val(snap.SuspiciousCount),["Без показаний"]=Val(snap.MissingCount),["Не поддерживаются"]=Val(snap.UnsupportedCount),["Каналов с данными"]=$"{snap.ReceivedCount} из {snap.SensorCount}",
             ["Ошибки"]=string.Join(" • ",snap.Errors)}]));
             progress.Report((95, "Формирование отчёта"));
-            var checks = await Task.Run(() => Insights.Build(list, snap,historyFolder,token));
+            var checks = await Task.Run(() => Insights.Build(list, snap,historyFolder,token,days));
             return new(Clean(order), Clean(description), Modes[mode], days, DateTime.Now, list, checks) { DurationSeconds = clock.Elapsed.TotalSeconds, Unavailable = missing, HardwareDiagnostics = snap };
         }
         finally

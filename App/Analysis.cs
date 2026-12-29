@@ -200,6 +200,8 @@ static class Analysis
         var tpm = data.Find(x => x.Title == "TPM");
         if (tpm != null && tpm.Rows.Count == 0) tpm.Rows.Add(new() { ["Статус"] = TpmStatus(tpm.Error) });
         var disks = Get("Накопители");
+        if (!data.Any(x => x.Title == "Накопители") && (Get("NVMe SMART").Count + Get("Ресурс дисков").Count > 0))
+            data.Add(new("Накопители", disks));
         var groups = sys.Concat(Get("Application")).GroupBy(x => string.Join("|", new[] { "Источник", "Код", "Файл", "Версия", "Модуль", "Исключение", "Устройство события", "BugCheck", "Статус" }.Select(x.S)));
         foreach (var g in groups) foreach (var row in g) row.Put("Повторений за период", g.Count());
 
@@ -212,6 +214,13 @@ static class Analysis
         }
         foreach (var d in disks)
         {
+            d["Источник оценки"] = (d.S("Здоровье") != NA, d.N("Критические флаги") >= 0) switch
+            {
+                (true, true) => "Windows Storage + NVMe SMART",
+                (true, false) => "Windows Storage",
+                (false, true) => "NVMe SMART • DeviceIoControl",
+                _ => "Нет индивидуальных данных о состоянии"
+            };
             var link = Get("Подключения дисков").FirstOrDefault(x => x.S("Диск") == d.S("Диск") && x.N("Диск") != null);
             if (link != null && (d.S("Модель") == NA || d.S("Модель").Trim().Equals(link.S("Модель Windows").Trim(), StringComparison.OrdinalIgnoreCase))) foreach (var p in link) d.TryAdd(p.Key, p.Value);
             var volumes = Get("Тома").Where(x => map.GetValueOrDefault(x.S("Том")) == d.S("Диск")).ToList();
@@ -226,6 +235,12 @@ static class Analysis
             d["Совпадения по номеру или букве (требуют проверки)"] = related.Any() ? string.Join(", ", related.Select(x => x.S("Код") + " " + x.S("Дата"))) : "Нет совпадений";
             d["Остаточный ресурс"] = "Износ не прогнозирует время до отказа";
             if (d.N("Износ %") is >= 0 and <= 100) d.Put("До номинального ресурса %", 100 - d.N("Износ %"));
+        }
+        int diskIndex = data.FindIndex(x => x.Title == "Накопители" && x.Error != null);
+        if (diskIndex >= 0 && disks.Any(d => d.N("Критические флаги") >= 0))
+        {
+            foreach (var d in disks) d["Ограничение Windows Storage"] = data[diskIndex].Error;
+            data[diskIndex] = data[diskIndex] with { Error = null };
         }
         data.RemoveAll(x => x.Title is "Ресурс дисков" or "NVMe SMART");
         if (disks.Any(d => d.N("Критические флаги") != null) && Get("SMART").Count == 0) data.RemoveAll(x => x.Title == "SMART");

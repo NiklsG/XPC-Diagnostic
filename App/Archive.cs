@@ -48,6 +48,10 @@ record SavedReport(string Path,string Version,string Kind,Report Data)
             checks=c.Deserialize<List<Finding>>(new JsonSerializerOptions{Converters={new JsonStringEnumConverter()}});
             if(checks.Any(x=>x?.Id==null||x.Title==null||!Enum.IsDefined(x.Level)))throw new InvalidDataException();
         }
+        // Old reports used a green check for non-empty historical logs.
+        for(int i=0;i<checks.Count;i++)
+            if(checks[i] is {Level:Status.Норма} old && old.Id.StartsWith("LOG-") && int.TryParse(old.Value,out int count) && count>0)
+                checks[i]=old with {Level=Status.История};
         var empty=new Snapshot(NA,NA,NA,NA,[],[],[],time);
         var snapshot=empty;
         if(root.TryGetProperty("HardwareDiagnostics",out var hardware)&&hardware.ValueKind==JsonValueKind.Object)
@@ -56,6 +60,25 @@ record SavedReport(string Path,string Version,string Kind,Report Data)
             {
                 var parsed=hardware.Deserialize<Snapshot>();
                 if(parsed?.Sensors!=null&&parsed.Sensors.Length<=4096&&parsed.Sensors.All(x=>x?.Name!=null && x.SensorType!=null))snapshot=parsed;
+                if(snapshot.Sensors.Length>0 && hardware.TryGetProperty("Sensors",out var items))
+                {
+                    for(int i=0;i<snapshot.Sensors.Length;i++)
+                    {
+                        var sensor=snapshot.Sensors[i];
+                        if(!sensor.Received && sensor.QualityStatus is Quality.Estimated or Quality.Invalid &&
+                           items[i].TryGetProperty("Available",out var original) && original.ValueKind==JsonValueKind.True)
+                            snapshot.Sensors[i]=sensor with { RawRedacted=true };
+                    }
+                    foreach(var row in data.Where(b=>b.Title=="Аппаратный мониторинг").SelectMany(b=>b.Rows))
+                    {
+                        row.Remove("Недоступных");
+                        row["Каналов с данными"]=$"{snapshot.ReceivedCount} из {snapshot.SensorCount}";
+                        row.Put("Достоверных",snapshot.ReliableCount);
+                        row.Put("Сомнительных",snapshot.SuspiciousCount);
+                        row.Put("Без показаний",snapshot.MissingCount);
+                        row.Put("Не поддерживаются",snapshot.UnsupportedCount);
+                    }
+                }
             }
             catch(JsonException){ /* Older sensor formats remain accessible in Data. */ }
         }

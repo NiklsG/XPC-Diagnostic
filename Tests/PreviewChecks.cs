@@ -57,6 +57,13 @@ static class PreviewChecks
         var candidate14=Fixture("v1.4.0-preview.1",true);
         check(Releases.Select(candidate14,false,stable132)==stable132&&Releases.Select(candidate14,true,stable132)?.Tag=="v1.4.0-preview.1","1.4 preview channel");
         check(Releases.Newer("v1.4.0","1.4.0-preview.1")&&!Releases.Newer("v1.4.0-preview.1","1.4.0"),"1.4 release order");
+        foreach (bool previews in new[]{ false, true })
+        {
+            var final = Fixture("v1.4.0",false);
+            foreach (var oldVersion in new[]{stable132,new Release("v1.4.0-preview.1","",4,null)})
+                check(Releases.Select(final,previews,oldVersion)?.Tag=="v1.4.0","stable upgrade");
+            check(!Releases.Newer("v1.4.0","1.4.0"),"no update loop");
+        }
         var previous = new Release("v1.2.3-preview","",1,null);
         var candidate = Fixture("v1.3.0-preview",true);
         foreach (var channel in new[] {false,true})
@@ -119,7 +126,7 @@ static class PreviewChecks
         List<Block> blocks = [new("Windows",[new(){["Загрузка"]=now.AddHours(-2).ToString("s")}]),new("System",[old,fresh]),new("Проверка сети",[Network.Disabled()])];
         EventReview.Apply(blocks,now);
         check(EventReview.Matches(fresh,1,now) && !EventReview.Matches(old,1,now) && EventReview.Matches(old,4,now) && !EventReview.Matches(old,3,now),"boot and periods");
-        check(Rules.Analyze(blocks).Single(x=>x.Id=="LOG-BSOD").Level==Status.Норма,"no current BSOD");
+        check(Rules.Analyze(blocks).Single(x=>x.Id=="LOG-BSOD").Level==Status.История,"no current BSOD");
         blocks[1].Rows.Add(Event(2)); EventReview.Apply(blocks,now);
         check(Rules.Analyze(blocks).Single(x=>x.Id=="LOG-BSOD").Level==Status.Внимание,"repeated recent incidents");
         check(Rules.Analyze(blocks).Single(x=>x.Id=="NET") is {Level:Status.Пропущено, Completed:false},"offline skipped");

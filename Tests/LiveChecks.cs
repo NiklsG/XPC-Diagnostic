@@ -54,7 +54,7 @@ partial class Dashboard
         await Active("before");
         for (int i = 0; i < 2; i++)
         {
-            busy = true; report = null; ShowPage(0);
+            expert = false; busy = true; report = null; ShowPage(0);
             var tile = tiles["Процессор"];
             var scan = Scan.Start(0, 0, false, "", "", new Progress<(int, string)>(), false, false, service);
             await Active("during");
@@ -95,6 +95,8 @@ partial class Dashboard
             await Task.Delay(500); var popup = button.ContextMenu;
             Require(popup.IsOpen && popup.ActualWidth > 0 && popup.Template != null, "menu");
             popup.IsOpen = false;
+            // The incident shortcut belongs to the expert overview.
+            expert = true; ShowPage(0); UpdateLayout();
             var openTimeline=Desc<Button>(body).First(b=>b.Content is string s && s.StartsWith("BSOD"));
             openTimeline.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Task.Delay(350);

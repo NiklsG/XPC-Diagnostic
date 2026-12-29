@@ -133,8 +133,8 @@ partial class Dashboard
             g.Children.Add(Card(Label(title, 14, muted), Label(r.Checks.Count(x => x.Level == level).ToString(), 30, Tone(level), true)));
         body.Children.Add(Label($"Выполнено {r.Checks.Count(x => x.Completed)} из {r.Checks.Count} проверок   •   {r.Time:g}", 16));
         body.Children.Add(g);
-        foreach (var f in r.Checks.Where(x => !x.Completed || x.Id.StartsWith("LOG-") && x.Value != "0" && x.Level == Status.Норма))
-            body.Children.Add(Label(f.Title + "   •   " + (f.Completed ? "События" : f.State) + "   •   " + f.Description, 14, muted));
+        foreach (var f in r.Checks.Where(x => !x.Completed || x.Level is Status.История or Status.Информация || x.Id.StartsWith("LOG-") && x.Value != "0" && x.Level == Status.Норма))
+            body.Children.Add(Label(f.Title + "   •   " + f.State + "   •   " + f.Description, 14, muted));
         body.Children.Add(Btn("Рекомендации по результатам", () => ShowPage(14), true));
         if (expert) body.Children.Add(Btn("Сохранить расширенный отчёт", () => SaveCopy(true)));
         var more = Btn("Ещё  ⌄", () => { });
@@ -167,7 +167,7 @@ partial class Dashboard
             selected.Children.Clear();
             if(grid.SelectedItem is not Row r)return;
             var fields=new Row();foreach(var p in r)fields[p.Key]=p.Value;
-            foreach(var key in i==10?new[]{"BugCheck","Параметр 1","Параметр 2","Параметр 3","Параметр 4","Дамп","Связанные события"}:new[]{"Шина","ГиБ","°C","Часы","Включения","Износ %","Критические флаги","Ошибки носителя","Прочитано ТБ","Записано ТБ","Тома"})
+            foreach(var key in i==10?new[]{"BugCheck","Параметр 1","Параметр 2","Параметр 3","Параметр 4","Дамп","Связанные события"}:new[]{"Шина","ГиБ","Источник оценки","Здоровье","°C","Часы","Включения","Износ %","Критические флаги","Ошибки носителя","Прочитано ТБ","Записано ТБ","Тома"})
                 fields.TryAdd(key,NA);
             var tools=Line(Btn("Копировать",()=>CopyText(TextOf(fields))));
             if(i==10)

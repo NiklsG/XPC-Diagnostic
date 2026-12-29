@@ -5,7 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 partial class Dashboard
 {
-    static string Counts(Report r)=>$"Выполнено {r.Checks.Count(x=>x.Completed)} из {r.Checks.Count}   •   Норма {r.Checks.Count(x=>x.Level==Status.Норма)}   •   Предупреждения {r.Checks.Count(x=>x.Level==Status.Внимание)}   •   Критические {r.Checks.Count(x=>x.Level==Status.Серьёзно)}\nПропущено {r.Checks.Count(x=>x.Level is Status.Пропущено or Status.Разрешение)}   •   Недоступно {r.Checks.Count(x=>x.Level is Status.Недоступно or Status.НеПоддерживается)}";
+    static string Counts(Report r)=>$"Выполнено {r.Checks.Count(x=>x.Completed)} из {r.Checks.Count}   •   Норма {r.Checks.Count(x=>x.Level==Status.Норма)}   •   Предупреждения {r.Checks.Count(x=>x.Level==Status.Внимание)}   •   Критические {r.Checks.Count(x=>x.Level==Status.Серьёзно)}\nИстория {r.Checks.Count(x=>x.Level==Status.История)}   •   Информация {r.Checks.Count(x=>x.Level==Status.Информация)}   •   Пропущено {r.Checks.Count(x=>x.Level is Status.Пропущено or Status.Разрешение)}   •   Недоступно {r.Checks.Count(x=>x.Level is Status.Недоступно or Status.НеПоддерживается)}";
     void HomePage()
     {
         if(archive==null)Overview();
@@ -42,7 +42,8 @@ partial class Dashboard
         if(index==18){if(report==null)body.Children.Add(Line(Btn("Открыть более новый JSON",()=>ReadArchive()),Btn("Выбрать в архиве",()=>ShowPage(7))));else ComparePage();return;}
         if(archive!=null && (index is 3 or 2 || nav.Group==8))
         {
-            if(index==2&&report.HardwareDiagnostics.Sensors.Length>0)BlockView(new("Снимок датчиков",report.HardwareDiagnostics.Sensors.Select(c=>new Row{["Датчик"]=c.Name,["Показание"]=Val(c.Value),["Тип"]=c.SensorType,["Источник"]=c.Source,["Причина"]=c.Reason}).ToList()));
+            if(index==2)body.Children.Add(Label(report.HardwareDiagnostics.CountsText(),14,muted));
+            if(index==2&&report.HardwareDiagnostics.Sensors.Length>0)BlockView(new("Снимок датчиков",report.HardwareDiagnostics.Sensors.Select(c=>new Row{["Датчик"]=c.Name,["Показание"]=Val(c.Value),["Качество"]=c.QualityStatus,["Исходное"]=Val(c.RawValue),["Тип"]=c.SensorType,["Источник"]=c.Source,["Причина"]=c.Reason}).ToList()));
             if(index==2)foreach(var b in report.Data.Where(b=>b.Title is "Датчики" or "Аппаратный мониторинг" or "Нет показаний" or "Вентиляторы"))BlockView(b);
             body.Children.Add(Label("В режиме просмотра доступны только сохранённые результаты. Для работы с этим ПК закройте отчёт.",15,muted));return;
         }
@@ -192,7 +193,7 @@ partial class Dashboard
             var relevant=all.Where(r=>Includes(r,kind)&&!Incidents.Info(r)).ToList();
             var source=VisibleData.Find(b=>b.Title==(kind.StartsWith("Сбой")?"Application":"System"));
             var n=relevant.Count==0&&(source==null||source.Error!=null||!VisibleData.Any(b=>b.Title==Insights.Timeline))?"—":relevant.Count.ToString();
-            g.Children.Add(Card(Label(kind,15),Label(n,27,"#B9AEFF",true),Label("Актуальные   "+(n=="—"?"—":relevant.Count(r=>r.S("Актуальность")==Incidents.Active).ToString()),13,muted),Line(Btn("В хронологии",()=>Jump(16,kind)))));
+            g.Children.Add(Card(Label(kind,15),Label(n,27,"#B9AEFF",true),Label("Возможно актуальны   "+(n=="—"?"—":relevant.Count(r=>r.S("Актуальность") is Incidents.Active or Incidents.Possible).ToString()),13,muted),Label("Последнее   "+(relevant.Select(x=>DateTime.TryParse(x.S("Дата"),out var date)?(DateTime?)date:null).Max()?.ToString("g")??"—"),13,muted),Line(Btn("В хронологии",()=>Jump(16,kind)))));
         }
         body.Children.Add(g);CoverageCards();
     }
@@ -201,6 +202,11 @@ partial class Dashboard
         var r=report;
         string SourceOf(Finding f)
         {
+            if (f.Id is "HEALTH" or "SMART" && f.Completed)
+            {
+                var known = new[]{"Windows Storage","MSStorageDriver_FailurePredictStatus","NVMe SMART"}.Where(f.Description.Contains);
+                if (known.Any()) return string.Join(" / ", known);
+            }
             string key=f.Id switch {
                 "NET"=>"Проверка сети","PAGE"=>"Подкачка","DIMM" or "MIX"=>"Память","SPACE"=>"Тома",
                 "HEALTH"=>"Накопители","PNP" or "DRV"=>"Устройства","PROC"=>"RAM • топ 10","RAM"=>"Windows",
